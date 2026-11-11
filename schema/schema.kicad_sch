@@ -1474,6 +1474,12 @@
 			(embedded_fonts no)
 		)
 	)
+	(junction
+		(at 146.05 116.84)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "61b167ba-5f07-4e0e-a055-4beac7623ae3")
+	)
 	(no_connect
 		(at 204.47 54.61)
 		(uuid "02dfe47b-ccb4-4f0f-a7f5-c225b021b794")
@@ -1515,8 +1521,8 @@
 		(uuid "8152c5ff-ec96-4e58-928e-e3efc0365dbf")
 	)
 	(no_connect
-		(at 100.33 50.8)
-		(uuid "d86bf1d9-c50d-4a73-a043-42b97cc42ec8")
+		(at 146.05 109.22)
+		(uuid "9bc41e7d-fadf-4c19-be54-e83cda0638ac")
 	)
 	(no_connect
 		(at 80.01 63.5)
@@ -1533,6 +1539,16 @@
 	(no_connect
 		(at 100.33 73.66)
 		(uuid "ef5972ed-9412-461e-badd-fdc007ce7e8d")
+	)
+	(wire
+		(pts
+			(xy 135.89 116.84) (xy 146.05 116.84)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "7f9c871b-0d09-4bf0-8b8a-d20cc946bb8c")
 	)
 	(label "button_out"
 		(at 147.32 99.06 0)
@@ -1584,6 +1600,16 @@
 		)
 		(uuid "72cfc5d8-d9d1-41b8-aa83-bf451880b81e")
 	)
+	(label "adc_bat"
+		(at 100.33 50.8 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "74cba85f-8bf4-4a97-948c-6a8b1462dc16")
+	)
 	(label "SDA"
 		(at 204.47 59.69 0)
 		(effects
@@ -1593,6 +1619,16 @@
 			(justify left bottom)
 		)
 		(uuid "7db59114-b5c3-41c9-a7c9-7e72cfb49451")
+	)
+	(label "adc_bat"
+		(at 135.89 116.84 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "879c9ad4-1119-43d4-b19f-11d897a3eac1")
 	)
 	(label "SCL"
 		(at 204.47 62.23 0)
@@ -1824,6 +1860,88 @@
 			(project "schema"
 				(path "/8d520886-7355-4066-927a-0ba970888764"
 					(reference "U3")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 146.05 120.65 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "0afbd859-894b-4dfa-8e0c-af8039c284ad")
+		(property "Reference" "R4"
+			(at 148.59 119.3799 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Value" "680K"
+			(at 148.59 121.9199 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Footprint" "Resistor_SMD:R_1206_3216Metric"
+			(at 147.828 120.65 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 146.05 120.65 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Resistor"
+			(at 146.05 120.65 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "2"
+			(uuid "af9cfafa-caeb-4b89-9d28-a82196c6b9d3")
+		)
+		(pin "1"
+			(uuid "08d01bf4-5ac2-46d4-8088-f2c891c71926")
+		)
+		(instances
+			(project "schema"
+				(path "/8d520886-7355-4066-927a-0ba970888764"
+					(reference "R4")
 					(unit 1)
 				)
 			)
@@ -2635,6 +2753,88 @@
 		)
 	)
 	(symbol
+		(lib_id "Device:R")
+		(at 146.05 113.03 180)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "a1f9e408-cd2f-451a-8cb9-b001017e4570")
+		(property "Reference" "R3"
+			(at 148.59 111.7599 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Value" "680K"
+			(at 148.59 114.2999 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Footprint" "Resistor_SMD:R_1206_3216Metric"
+			(at 147.828 113.03 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 146.05 113.03 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Resistor"
+			(at 146.05 113.03 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "2"
+			(uuid "b525e132-b6cd-45ed-a5a0-bf9aac6fdab9")
+		)
+		(pin "1"
+			(uuid "530df0a2-7d94-4983-bc41-180ab07226b1")
+		)
+		(instances
+			(project "schema"
+				(path "/8d520886-7355-4066-927a-0ba970888764"
+					(reference "R3")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
 		(lib_id "power:GND")
 		(at 186.69 100.33 0)
 		(unit 1)
@@ -2707,6 +2907,84 @@
 			(project "schema"
 				(path "/8d520886-7355-4066-927a-0ba970888764"
 					(reference "#PWR07")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 146.05 124.46 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "b51bbd22-c4a8-43bb-9e9d-bcdade9da6a6")
+		(property "Reference" "#PWR011"
+			(at 146.05 130.81 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 146.05 129.54 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 146.05 124.46 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 146.05 124.46 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
+			(at 146.05 124.46 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "cfa19571-95da-4682-a8ab-e27274f51675")
+		)
+		(instances
+			(project "schema"
+				(path "/8d520886-7355-4066-927a-0ba970888764"
+					(reference "#PWR011")
 					(unit 1)
 				)
 			)
