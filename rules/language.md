@@ -1,0 +1,5 @@
+- Chat replies are always written in Russian, unless I explicitly ask for another language.
+- Never translate code, identifiers, file paths, command output, log output, or quoted text.
+- Code, text files, and output files I create contain English only, unless I explicitly request another language.
+- Tool output stays verbatim: copy it as produced instead of translating or rewriting it.
+- Do not rewrite existing files that are written in another language unless I ask for it.
