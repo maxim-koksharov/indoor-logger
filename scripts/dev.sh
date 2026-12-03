@@ -3,7 +3,7 @@
 # Start the ESP8266 development container.
 #
 # Usage:
-#   ./scripts/dev.sh                     # OpenCode
+#   ./scripts/dev.sh                     # OpenCode in /workspace
 #   ./scripts/dev.sh bash                # shell
 #   ./scripts/dev.sh bash -lc '<command>'
 #   ./scripts/dev.sh build               # build/update the container image
@@ -41,7 +41,7 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         -h|--help)
-            sed -n '2,16p' "${BASH_SOURCE[0]}"
+            sed -n '2,14p' "${BASH_SOURCE[0]}"
             exit 0
             ;;
         --)
@@ -55,6 +55,8 @@ while [ "$#" -gt 0 ]; do
             ;;
     esac
 done
+
+ensure_host_paths
 
 if [ "${BUILD}" != no ] &&
    { [ "${BUILD}" = yes ] || [ "${ACTION}" = build ] ||
@@ -77,7 +79,16 @@ fi
 "${REPO_ROOT}/scripts/hardware.sh"
 
 if [ "${#COMMAND[@]}" -eq 0 ]; then
-    COMMAND=(opencode)
+    # The directory argument keeps the project path of every session inside the
+    # container equal to /workspace. Sessions created on the host use the host
+    # path and cannot be resolved inside the container.
+    COMMAND=(opencode "${CONTAINER_WORKSPACE}")
+fi
+
+# The container keeps its OpenCode data in its own volumes, so the credentials
+# have to be copied from the host once.
+if [ "${COMMAND[0]}" = "opencode" ] && ! container_has_auth; then
+    "${REPO_ROOT}/scripts/opencode-auth-sync.sh"
 fi
 
 compose run --rm dev "${COMMAND[@]}"

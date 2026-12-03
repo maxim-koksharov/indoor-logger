@@ -30,6 +30,29 @@ mkdir -p \
     "${HOME}/.local/state/opencode" \
     >/dev/null 2>&1 || true
 
+# The OpenCode directories are named volumes. A volume that was created from an
+# image with root owned directories inside cannot be written by the container
+# user, and the client fails with a permission error. Report it in a readable
+# way instead of a stack trace. The check is skipped for root, the update
+# script runs as root and reports its own problems.
+#
+# The volume names use the project name of compose.yml as a prefix.
+PROJECT_NAME="indoor-logger"
+
+if [ "$(id -u)" -ne 0 ]; then
+    for dir in \
+        "${HOME}/.config/opencode" \
+        "${HOME}/.local/share/opencode" \
+        "${HOME}/.local/state/opencode"; do
+        if [ -d "${dir}" ] && [ ! -w "${dir}" ]; then
+            printf 'WARNING: %s is not writable by the container user.\n' "${dir}" >&2
+            printf 'Remove the volume on the host and start the container again:\n' >&2
+            printf '  podman volume rm %s_%s\n' \
+                "${PROJECT_NAME}" "$(basename "${dir}")" >&2
+        fi
+    done
+fi
+
 cd /workspace
 
 exec "$@"

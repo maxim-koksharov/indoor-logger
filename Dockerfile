@@ -36,6 +36,14 @@ ARG ESP_TOOLCHAIN_SHA256=0a1804b5e2231c6db8b72af6bc2a0f9a5b6994cfba29956d4126511
 ARG OPENCODE_VERSION=2.4.3
 ARG OPENCODE_SHA256=1bf509e8055b00693bf14d1623fd74712a7c6c107565e2acf38044944e7535d7
 
+# Python packages of the SDK virtual environment.
+#
+# setuptools is pinned below the version that removed pkg_resources, which is
+# still used by the ESP8266 SDK v3.4 tools.
+ARG PIP_VERSION=24.3.1
+ARG SETUPTOOLS_VERSION=80.9.0
+ARG WHEEL_VERSION=0.45.1
+
 ENV HOME=/home/${HOST_USER} \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
@@ -155,14 +163,19 @@ RUN set -eux; \
 RUN set -eux; \
     python3 -m venv /opt/esp8266/venv; \
     /opt/esp8266/venv/bin/pip install --no-cache-dir --upgrade \
-        "pip==24.3.1" \
-        "setuptools==80.9.0" \
-        "wheel==0.45.1"; \
+        "pip==${PIP_VERSION}" \
+        "setuptools==${SETUPTOOLS_VERSION}" \
+        "wheel==${WHEEL_VERSION}"; \
     /opt/esp8266/venv/bin/pip install --no-cache-dir \
         -r /opt/esp8266/ESP8266_RTOS_SDK/requirements.txt
 
 # ---------------------------------------------------------------------------
 # OpenCode.
+#
+# The version check runs with a scratch HOME. The OpenCode client creates its
+# log and repository directories in the home directory on the first start, and
+# root owned directories there would block the container user later: the
+# container user is not allowed to change their owner.
 # ---------------------------------------------------------------------------
 RUN set -eux; \
     curl -fsSL -o /tmp/opencode.tar.gz \
@@ -174,7 +187,9 @@ RUN set -eux; \
         "$(find /tmp/opencode-bin -maxdepth 2 -type f -name opencode | head -n 1)" \
         /usr/local/bin/opencode; \
     rm -rf /tmp/opencode-bin /tmp/opencode.tar.gz; \
-    opencode --version
+    HOME=/tmp/opencode-check opencode --version; \
+    rm -rf /tmp/opencode-check; \
+    chown -R "${HOST_UID}:${HOST_GID}" "${HOME}"
 
 # The container starts as the unprivileged mapped user. Do not chown /workspace
 # from the entrypoint: rootless keep-id already maps file ownership correctly.

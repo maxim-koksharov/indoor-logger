@@ -66,6 +66,18 @@ else
     warning "HOST_UID ${HOST_UID} differs from current uid $(id -u)"
 fi
 
+if [ -d "${PROJECT_DIR}" ] && [ -r "${PROJECT_DIR}" ]; then
+    ok "project directory ${PROJECT_DIR}"
+else
+    bad "project directory is not usable: ${PROJECT_DIR}"
+fi
+
+if [ -d "${HOST_HOME}" ]; then
+    ok "host home ${HOST_HOME}"
+else
+    bad "host home is not usable: ${HOST_HOME}"
+fi
+
 if [ -n "${SERIAL_GROUP}" ]; then
     if id -nG | tr ' ' '\n' | grep -qx "${SERIAL_GROUP}"; then
         ok "user is a member of ${SERIAL_GROUP}"
@@ -97,7 +109,7 @@ check_access() {
         ok "${name}: ${node} ($(stat -c '%A %U:%G' "${node}"))"
     else
         bad \
-            "${name}: ${node} is not writable ($(stat -c '%A %U:%G' "${node"}")); fix host serial permissions"
+            "${name}: ${node} is not writable ($(stat -c '%A %U:%G' "${node}")); fix host serial permissions"
     fi
 }
 
@@ -122,30 +134,42 @@ required_files=(
     scripts/flash.sh
     scripts/monitor.sh
     scripts/chip-info.sh
+    scripts/opencode-auth-sync.sh
+    scripts/update-container-tools.sh
     AGENTS.md
 )
 for file in "${required_files[@]}"; do
-    if [ -e "${file}" ]; then
+    if [ -e "${PROJECT_DIR}/${file}" ]; then
         ok "${file}"
     else
         bad "${file} is missing"
     fi
 done
 
-if [ -f wifi.env ]; then
+if [ -f "${PROJECT_DIR}/wifi.env" ]; then
     ok "wifi.env is present (contents not checked)"
 else
     warning "wifi.env is missing; firmware will use Kconfig defaults"
 fi
 
+printf '\n\033[1mContainer volumes\033[0m\n'
+volume_list="$(podman volume ls --format '{{.Name}}' 2>/dev/null || true)"
+for volume in opencode-config opencode-data opencode-state opencode-cache ccache; do
+    if printf '%s\n' "${volume_list}" | grep -qE "(^|_)${volume}$"; then
+        ok "volume ${volume}"
+    else
+        warning "volume ${volume} is missing; it is created on the next container start"
+    fi
+done
+
 if podman image exists "${IMAGE_NAME}" 2>/dev/null; then
     printf '\n\033[1mBind-mount ownership\033[0m\n'
     probe=".doctor-probe-$$"
 
-    if compose run --rm dev bash -lc ": > /workspace/${probe}" >/dev/null 2>&1; then
-        owner="$(stat -c '%u:%g' "${REPO_ROOT}/${probe}" 2>/dev/null || echo unknown)"
+    if compose run --rm -T dev bash -lc ": > /workspace/${probe}" >/dev/null 2>&1; then
+        owner="$(stat -c '%u:%g' "${PROJECT_DIR}/${probe}" 2>/dev/null || echo unknown)"
 
-        rm -f "${REPO_ROOT}/${probe}"
+        rm -f "${PROJECT_DIR}/${probe}"
 
         if [ "${owner}" = "$(id -u):$(id -g)" ]; then
             ok "container-created files belong to ${HOST_UID}:${HOST_GID}"
@@ -156,8 +180,38 @@ if podman image exists "${IMAGE_NAME}" 2>/dev/null; then
         bad "could not create an ownership probe file in /workspace"
     fi
 
+    printf '\n\033[1mWorkspace mapping\033[0m\n'
+    container_workspace="$(compose run --rm -T dev bash -lc 'cd /workspace && pwd -P' 2>/dev/null | tail -n 1)"
+
+    if [ "${container_workspace}" = "/workspace" ]; then
+        ok "the project is mounted at /workspace inside the container"
+    else
+        bad "the project is mounted at '${container_workspace:-unknown}', expected /workspace"
+    fi
+
+    # A shared OpenCode state directory makes the host and the container
+    # replace the background service registration of each other.
+    host_state_inode="$(stat -c '%i' "${HOST_HOME}/.local/state/opencode/service.json" 2>/dev/null || true)"
+    container_state_inode="$(compose run --rm -T dev bash -lc 'stat -c "%i" "$HOME/.local/state/opencode/service.json" 2>/dev/null || true' 2>/dev/null | tail -n 1)"
+
+    if [ -z "${container_state_inode}" ]; then
+        warning "the container has no OpenCode state yet"
+    elif [ -n "${host_state_inode}" ] && [ "${host_state_inode}" = "${container_state_inode}" ]; then
+        bad "the container shares the OpenCode state with the host"
+    else
+        ok "the container keeps its own OpenCode state"
+    fi
+
+    printf '\n\033[1mOpenCode credentials\033[0m\n'
+    if container_has_auth; then
+        ok "the container has OpenCode credentials"
+    else
+        warning \
+            "the container has no OpenCode credentials; run: ./scripts/opencode-auth-sync.sh"
+    fi
+
     printf '\n\033[1mContainer\033[0m\n'
-    compose run --rm dev bash /workspace/scripts/doctor-container.sh ||
+    compose run --rm -T dev bash /workspace/scripts/doctor-container.sh ||
         FAILURES=$((FAILURES + 1))
 fi
 

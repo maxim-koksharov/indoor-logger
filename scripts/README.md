@@ -16,8 +16,8 @@ Use the host launcher for those commands:
 
 | Context | Scripts |
 |---|---|
-| Host | `dev.sh`, `doctor.sh`, `hardware.sh`, `setup-host.sh`, `update-tools.sh` |
-| Container | `build.sh`, `chip-info.sh`, `doctor-container.sh`, `flash.sh`, `monitor.sh` |
+| Host | `dev.sh`, `doctor.sh`, `hardware.sh`, `opencode-auth-sync.sh`, `setup-host.sh`, `update-container-tools.sh`, `update-tools.sh` |
+| Container | `build.sh`, `chip-info.sh`, `doctor-container.sh`, `flash.sh`, `monitor.sh`, `update-container-steps.sh` |
 | Shared library | `lib.sh` |
 
 ## Quick reference
@@ -34,7 +34,9 @@ Use the host launcher for those commands:
 | `flash.sh` | Flash `client` or `server` using its detected serial device |
 | `hardware.sh` | Generate the connected-device Compose override |
 | `monitor.sh` | Monitor client/server UART output |
+| `opencode-auth-sync.sh` | Copy the OpenCode credentials from the host into the container |
 | `setup-host.sh` | Configure udev access for supported ESP8266 serial adapters |
+| `update-container-tools.sh` | Update all tools inside the container and save the result as an image |
 | `update-tools.sh` | Update pinned SDK/OpenCode versions and rebuild the image |
 
 ## Shared configuration
@@ -49,12 +51,39 @@ the repository root and exports its settings.
 | `HOST_UID` | Current host UID | Container identity and image build |
 | `HOST_GID` | Current host GID | Container identity and image build |
 | `HOST_USER` | `developer` | User created inside the image |
+| `HOST_HOME` | `$HOME`, otherwise the passwd entry | Home directory of the developer on the host |
+| `PROJECT_DIR` | Repository root | Project directory on the host, mounted at `/workspace` |
 | `CLIENT_PORT` | `/dev/esp-client`, fallback `/dev/ttyUSB0` | Client serial device in the container |
 | `SERVER_PORT` | `/dev/esp-server`, fallback `/dev/ttyUSB1` | Server serial device in the container |
 | `ESP_SERIAL_IDS` | FT232, CH340/CH341, CP2102 IDs | Devices treated as ESP8266 adapters |
 
 The generated hardware file is `.runtime/compose.hardware.yml`. It is created on
 every `dev.sh` invocation and must not be edited manually.
+
+## OpenCode in the container
+
+The container keeps its OpenCode data in named volumes:
+
+| Volume | Mounted at | Content |
+|---|---|---|
+| `opencode-config` | `/home/developer/.config/opencode` | Configuration and UI preferences |
+| `opencode-data` | `/home/developer/.local/share/opencode` | Session database and logs |
+| `opencode-state` | `/home/developer/.local/state/opencode` | Pointer to the background service |
+| `opencode-cache` | `/home/developer/.cache` | Client cache |
+
+The host and the container must not share these directories:
+
+- the state directory holds the pointer to the background OpenCode service, and
+  a shared pointer makes both instances replace the registration of the other
+  one and shut each other down;
+- the data directory holds the session database, and every session stores the
+  absolute project path of the machine that created it (`/run/media/...` on the
+  host, `/workspace` in the container), so a session created on one side cannot
+  be resolved on the other side.
+
+Because of that, the credentials are copied into the container by
+`opencode-auth-sync.sh`, and the sessions of the host and of the container are
+separate.
 
 ## Host-side scripts
 
@@ -72,8 +101,12 @@ every `dev.sh` invocation and must not be edited manually.
 Behavior:
 
 - builds the image automatically if it is missing;
+- checks the host paths the container needs and reports a readable error
+  instead of a Podman mount failure;
 - refreshes the USB hardware override;
-- starts `opencode` when no command is supplied;
+- starts `opencode /workspace` when no command is supplied, so every session
+  inside the container uses the container path of the project;
+- copies the OpenCode credentials into the container when they are missing;
 - otherwise passes the requested command to the container entrypoint.
 
 Launcher options:
@@ -129,6 +162,74 @@ The script:
 On an immutable system such as Bazzite, a normal `usermod` may disappear after an
 update or reboot, so the sysusers entry is used. Start a new login session before
 relying on group membership.
+
+### `opencode-auth-sync.sh`
+
+Copies the OpenCode authorisation from the host into the container:
+
+```bash
+./scripts/opencode-auth-sync.sh
+./scripts/opencode-auth-sync.sh --check
+./scripts/opencode-auth-sync.sh --force
+```
+
+| Option | Effect |
+|---|---|
+| `--check` | Report the state of the container without changing it |
+| `--force` | Import the credentials even when the container already has them |
+| `-h`, `--help` | Show usage |
+
+The credentials are streamed through stdin, they never touch a file, an
+environment variable or the command line:
+
+```text
+opencode auth export opencode  ->  opencode auth import --standalone
+```
+
+Only the `opencode` integration is exported, never all providers. The UI
+preferences (`cli.json`) are copied as well, the service pointer
+(`service.json`) is not: it must stay private to the container.
+
+`dev.sh` calls the script automatically when the container has no credentials.
+
+### `update-container-tools.sh`
+
+Updates all tools inside the container:
+
+```bash
+./scripts/update-container-tools.sh
+./scripts/update-container-tools.sh --check
+./scripts/update-container-tools.sh --no-commit
+./scripts/update-container-tools.sh --tag indoor-logger-dev:updated
+```
+
+| Option | Effect |
+|---|---|
+| `--check` | Report the versions inside the container without changing anything |
+| `--no-commit` | Update the container but do not save the result |
+| `--tag` | Save the updated image under another tag |
+| `--skip-apt` | Skip the Ubuntu packages |
+| `--skip-pip` | Skip the Python packages |
+| `--skip-sdk` | Skip the ESP8266 RTOS SDK |
+| `--skip-opencode` | Skip OpenCode |
+| `-h`, `--help` | Show usage |
+
+The script runs a container as root and updates:
+
+- the Ubuntu packages with `apt-get upgrade`;
+- the Python packages of the SDK virtual environment, the pinned versions of
+  `pip`, `setuptools` and `wheel` are restored afterwards, because the SDK
+  v3.4 tools still need `pkg_resources`;
+- the ESP8266 RTOS SDK checkout with `git pull --ff-only`;
+- the OpenCode binary with `opencode upgrade --method curl`.
+
+The result is saved as an image with `podman commit`, and the previous image
+is kept as `indoor-logger-dev:base`. The update is not reproducible from the
+Dockerfile: `./scripts/dev.sh build` rebuilds the image and restores the pinned
+versions.
+
+The Xtensa toolchain is not updated by this script. Its version is fixed by the
+ESP8266 RTOS SDK v3.4 and a new toolchain requires a new image.
 
 ### `update-tools.sh`
 

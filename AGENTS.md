@@ -18,10 +18,10 @@ C code only. All FreeRTOS and ESP SDK headers must be wrapped in `extern "C" {}`
 **All development runs inside a rootless Podman container** based on `ubuntu:22.04` (image: `indoor-logger-dev:latest`).
 
 - Container image is built from `Dockerfile` at the project root and uses `docker-entrypoint.sh`
-- `compose.yml` defines the runtime: bind-mounts the project and host OpenCode configuration/authentication
+- `compose.yml` defines the runtime: bind-mounts the project and uses named volumes for the OpenCode data of the container
 - `scripts/lib.sh` provides shared host/container configuration and reads the optional gitignored `.env.local`
 - `scripts/dev.sh` refreshes `.runtime/compose.hardware.yml`; only currently connected, supported ESP8266 serial adapters are passed through
-- Project directory is mounted at `/workspace`
+- Project directory is mounted at `/workspace` by the absolute host path (`PROJECT_DIR`), so the project path is the same everywhere
 - SDK is located at `/opt/esp8266/ESP8266_RTOS_SDK`
 - Xtensa toolchain is located at `/opt/esp8266/xtensa-lx106-elf/bin`
 - SDK Python and `esptool` are located at `/opt/esp8266/venv/bin`
@@ -31,7 +31,9 @@ C code only. All FreeRTOS and ESP SDK headers must be wrapped in `extern "C" {}`
 - The stable names are aliases; original `/dev/ttyUSB*` paths are also passed through and remain fallbacks
 - Enumeration order is not guaranteed. Set `ESP_CLIENT_HOST` and `ESP_SERVER_HOST` in `.env.local` when the host devices must be pinned
 - Container uses `userns_mode: keep-id`; files created under `/workspace` keep host ownership
-- `~/.config/opencode` and `~/.local/share/opencode` are bind-mounted, so the OpenCode configuration and authentication from the host are used inside the container
+- The OpenCode data of the container lives in the named volumes `opencode-config`, `opencode-data`, `opencode-state` and `opencode-cache`. The host directories are **not** mounted: a shared state directory makes the host and the container replace the background service registration of each other, and the shared session database stores absolute project paths that only exist on the machine that created the session
+- The credentials are copied into the container by `./scripts/opencode-auth-sync.sh`; `dev.sh` calls it automatically when the container has none
+- The sessions of the host and of the container are separate
 
 ### WiFi credentials file
 
@@ -63,6 +65,8 @@ SERVER_IP=192.168.1.100
 | Monitor server | `./scripts/dev.sh ./scripts/monitor.sh server` |
 | Check chip/flash | `./scripts/dev.sh ./scripts/chip-info.sh client` |
 | Update pinned tools | `./scripts/update-tools.sh --check` |
+| Sync OpenCode credentials | `./scripts/opencode-auth-sync.sh` |
+| Update the tools inside the container | `./scripts/update-container-tools.sh` |
 
 Host serial access requires membership in the distribution's serial group
 (`dialout` or `uucp`). Use `sudo ./scripts/setup-host.sh` for persistent udev
@@ -192,8 +196,11 @@ size and the per-file ring buffer header is reinitialised.
 │   ├── hardware.sh             # Connected USB-device override generator
 │   ├── lib.sh                  # Shared script configuration
 │   ├── monitor.sh              # Client/server serial monitor
+│   ├── opencode-auth-sync.sh   # Copies the host credentials into the container
 │   ├── README.md               # Script execution contexts and options
 │   ├── setup-host.sh           # Persistent udev/group setup
+│   ├── update-container-steps.sh # In-container tool update steps
+│   ├── update-container-tools.sh # Runs the in-container tool update
 │   └── update-tools.sh         # Dockerfile version-pin updater
 ├── rules/
 │   ├── language.md             # OpenCode response/file language rules

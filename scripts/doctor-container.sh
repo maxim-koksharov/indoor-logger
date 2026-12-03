@@ -78,7 +78,12 @@ if command -v xtensa-lx106-elf-gcc >/dev/null 2>&1; then
 fi
 
 if command -v idf.py >/dev/null 2>&1; then
-    printf '  %s\n' "$(idf.py --version 2>&1 | head -n 1)"
+    printf '  %s\n' "$(command -v idf.py)"
+fi
+
+if [ -d "${IDF_PATH:-/opt/esp8266/ESP8266_RTOS_SDK}/.git" ]; then
+    printf '  ESP8266 RTOS SDK %s\n' \
+        "$(git -C "${IDF_PATH}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 fi
 
 if command -v opencode >/dev/null 2>&1; then
@@ -120,11 +125,19 @@ if command -v opencode >/dev/null 2>&1; then
     if opencode auth list >/dev/null 2>&1; then
         opencode auth list 2>/dev/null | sed 's/^/  /'
     else
-        warning "opencode auth list failed; check the host OpenCode mount"
+        warning "opencode auth list failed; run ./scripts/opencode-auth-sync.sh"
     fi
 else
     bad "opencode is not installed"
 fi
+
+for dir in "${HOME}/.config/opencode" "${HOME}/.local/share/opencode" "${HOME}/.local/state/opencode"; do
+    if [ -d "${dir}" ] && [ -w "${dir}" ]; then
+        ok "${dir} is writable"
+    else
+        bad "${dir} is not writable"
+    fi
+done
 
 printf '\n'
 

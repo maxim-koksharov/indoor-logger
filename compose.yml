@@ -16,6 +16,17 @@ name: indoor-logger
 # detects the currently connected /dev/ttyUSB* and /dev/ttyACM* devices and
 # generates .runtime/compose.hardware.yml. That keeps the container usable when
 # only one ESP8266 board is connected.
+#
+# The OpenCode directories of the container are named volumes on purpose. The
+# host and the container must not share them:
+#   * the state directory holds the pointer to the background OpenCode service,
+#     and a shared pointer makes both instances replace the registration of the
+#     other one and shut each other down;
+#   * the data directory holds the session database, and every session stores
+#     the absolute project path of the machine that created it
+#     (/run/media/... on the host, /workspace in the container), so a session
+#     created on one side cannot be resolved on the other side.
+# The credentials are copied into the container by scripts/opencode-auth-sync.sh.
 
 x-common: &common
   image: indoor-logger-dev:latest
@@ -29,18 +40,23 @@ x-common: &common
     XDG_STATE_HOME: /home/${HOST_USER:-developer}/.local/state
     XDG_CACHE_HOME: /home/${HOST_USER:-developer}/.cache
     HOST_USER: ${HOST_USER:-developer}
+    HOST_UID: ${HOST_UID:-1000}
+    HOST_GID: ${HOST_GID:-1000}
     IDF_PATH: /opt/esp8266/ESP8266_RTOS_SDK
     ESP8266_SDK_PATH: /opt/esp8266/ESP8266_RTOS_SDK
     ESP8266_TOOLCHAIN: /opt/esp8266/xtensa-lx106-elf
     CCACHE_DIR: /home/${HOST_USER:-developer}/.ccache
   volumes:
-    # The project source tree.
-    - ".:/workspace:rw"
+    # The project source tree. PROJECT_DIR is exported by scripts/lib.sh and
+    # points at the repository root on the host. An absolute path is used on
+    # purpose: the project is always the /workspace directory in the container.
+    - "${PROJECT_DIR:-.}:/workspace:rw"
 
-    # Use the host OpenCode configuration and authentication directly.
-    - "${HOME}/.config/opencode:/home/${HOST_USER:-developer}/.config/opencode:rw"
-    - "${HOME}/.local/share/opencode:/home/${HOST_USER:-developer}/.local/share/opencode:rw"
-    - "${HOME}/.local/state/opencode:/home/${HOST_USER:-developer}/.local/state/opencode:rw"
+    # OpenCode data of the container. Named volumes, not host paths, so the
+    # container does not depend on the presence of host directories.
+    - "opencode-config:/home/${HOST_USER:-developer}/.config/opencode"
+    - "opencode-data:/home/${HOST_USER:-developer}/.local/share/opencode"
+    - "opencode-state:/home/${HOST_USER:-developer}/.local/state/opencode"
 
     # Caches stay in named volumes owned by the container user.
     - "opencode-cache:/home/${HOST_USER:-developer}/.cache"
@@ -78,5 +94,8 @@ services:
     command: ["opencode"]
 
 volumes:
+  opencode-config:
+  opencode-data:
+  opencode-state:
   opencode-cache:
   ccache:
