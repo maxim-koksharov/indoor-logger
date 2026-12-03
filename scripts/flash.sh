@@ -5,7 +5,9 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+load_env
 
 usage() {
     echo "Usage: $0 <client|server>" >&2
@@ -15,14 +17,13 @@ usage() {
 [ $# -eq 1 ] || usage
 APP="$1"
 
-case "${APP}" in
-    client) PORT="/dev/ttyUSB0" ;;
-    server) PORT="/dev/ttyUSB1" ;;
-    *) usage ;;
-esac
+PORT="$(resolve_serial_port "${APP}")" || {
+    echo "No serial device found for ${APP}. Connect the board or set CLIENT_PORT/SERVER_PORT." >&2
+    exit 1
+}
 
 APP_DIR="${REPO_ROOT}/apps/${APP}"
 
-: "${IDF_PATH:?IDF_PATH must be set (export IDF_PATH=/esp/ESP8266_RTOS_SDK)}"
+: "${IDF_PATH:?IDF_PATH must be set (export IDF_PATH=/opt/esp8266/ESP8266_RTOS_SDK)}"
 
 (cd "${APP_DIR}" && idf.py -p "${PORT}" flash)

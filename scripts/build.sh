@@ -9,7 +9,10 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+load_env
+
 GENERATOR="${REPO_ROOT}/cmake/generate_partitions.py"
 
 usage() {
@@ -37,7 +40,7 @@ if [ ! -d "${APP_DIR}" ]; then
     exit 1
 fi
 
-: "${IDF_PATH:?IDF_PATH must be set (export IDF_PATH=/esp/ESP8266_RTOS_SDK)}"
+: "${IDF_PATH:?IDF_PATH must be set (export IDF_PATH=/opt/esp8266/ESP8266_RTOS_SDK)}"
 
 run_idf() {
     (cd "${APP_DIR}" && idf.py "$@")
