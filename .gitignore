@@ -52,11 +52,19 @@ sdkconfig*
 #environment
 .env/
 .env*
-.opencode*
+!.env.example
+
+# OpenCode runtime data, while project agents/config are tracked
+.opencode/
+!.opencode/
+.opencode/*
+!.opencode/agents/
+!.opencode/agents/**
 
 # Runtime artefacts created inside the container bind-mount
 .docker_home/
 .opencode-home/
+.runtime/
 .cache/
 .config/
 .local/
