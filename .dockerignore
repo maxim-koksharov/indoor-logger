@@ -4,9 +4,12 @@
 
 # Build artefacts
 build/
+**/build/
 bin/
 sdkconfig
+**/sdkconfig
 sdkconfig.old
+apps/*/partitions_*.csv
 *.o
 *.obj
 *.d
@@ -24,9 +27,19 @@ sdkconfig.old
 # Runtime artefacts from previous container runs
 .docker_home/
 .opencode-home/
+.opencode/
+.runtime/
 .cache/
 .config/
 .local/
+wifi.env
+.env
+.env.*
+!.env.example
+
+# Project-local reference material is not needed to build the image
+podman_example/
+schema/
 
 # Keep markdown for opencode instructions
 !*.md

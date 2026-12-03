@@ -1,9 +1,64 @@
-FROM ubuntu:20.04
+#
+# Development environment for the ESP8266 indoor-logger project.
+#
+# Build:
+#   podman-compose build builder
+#
+# Run:
+#   ./scripts/dev.sh
+#   ./scripts/dev.sh bash
+#
+# The image is intended for rootless Podman. The container user is mapped to
+# the host user through userns_mode=keep-id, so project files do not become
+# root-owned on the host.
+#
 
-ENV DEBIAN_FRONTEND=noninteractive
+FROM docker.io/library/ubuntu:22.04
 
-# === System packages: build, flash, debug ===
-RUN apt-get update && apt-get install -y --no-install-recommends \
+LABEL org.opencontainers.image.title="indoor-logger ESP8266 dev environment"
+LABEL org.opencontainers.image.description="ESP8266 RTOS SDK, Xtensa toolchain, serial tools and OpenCode"
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG HOST_UID=1000
+ARG HOST_GID=1000
+ARG HOST_USER=developer
+
+# Ubuntu mirror used inside the image. Leave the default unless the host needs
+# another mirror, for example:
+#   --build-arg UBUNTU_MIRROR=mirror.example.com
+ARG UBUNTU_MIRROR=archive.ubuntu.com
+
+# Pinned ESP8266 RTOS SDK release/v3.4 revision and toolchain checksums.
+ARG ESP_SDK_REF=release/v3.4
+ARG ESP_SDK_COMMIT=57350732cb9f4db41d29352a614c21d58e357f3d
+ARG ESP_TOOLCHAIN_URL=https://dl.espressif.com/dl/xtensa-lx106-elf-gcc8_4_0-esp-2020r3-linux-amd64.tar.gz
+ARG ESP_TOOLCHAIN_SHA256=0a1804b5e2231c6db8b72af6bc2a0f9a5b6994cfba29956d412651109f13fe7e
+ARG OPENCODE_VERSION=2.4.3
+ARG OPENCODE_SHA256=1bf509e8055b00693bf14d1623fd74712a7c6c107565e2acf38044944e7535d7
+
+ENV HOME=/home/${HOST_USER} \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    CCACHE_DIR=/home/${HOST_USER}/.ccache \
+    IDF_PATH=/opt/esp8266/ESP8266_RTOS_SDK \
+    ESP8266_SDK_PATH=/opt/esp8266/ESP8266_RTOS_SDK \
+    ESP8266_TOOLCHAIN=/opt/esp8266/xtensa-lx106-elf \
+    PATH=/opt/esp8266/xtensa-lx106-elf/bin:/opt/esp8266/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# ---------------------------------------------------------------------------
+# Build, flash, serial and OpenCode dependencies.
+# ---------------------------------------------------------------------------
+RUN set -eux; \
+    if [ "${UBUNTU_MIRROR}" != "archive.ubuntu.com" ]; then \
+        sed -i \
+            -e "s|http://archive.ubuntu.com|https://${UBUNTU_MIRROR}|g" \
+            -e "s|http://security.ubuntu.com|https://${UBUNTU_MIRROR}|g" \
+            /etc/apt/sources.list; \
+    fi; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        binutils \
+        bison \
         build-essential \
         ca-certificates \
         ccache \
@@ -11,85 +66,129 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         curl \
         file \
         flex \
-        bison \
-        gperf \
+        gdb-multiarch \
         git \
+        gperf \
         iputils-ping \
+        less \
         libffi-dev \
         libncurses-dev \
         libssl-dev \
+        libudev1 \
+        libusb-1.0-0 \
+        locales \
         make \
+        minicom \
+        nano \
         net-tools \
         ninja-build \
+        picocom \
+        pkg-config \
+        procps \
         python3 \
+        python3-dev \
         python3-pip \
-        python3-setuptools \
         python3-serial \
-        python3-cryptography \
-        python3-future \
-        python3-pyparsing \
-        python3-click \
+        python3-venv \
+        python-is-python3 \
         ripgrep \
-        sudo \
+        socat \
+        tar \
         unzip \
         usbutils \
         vim-tiny \
         wget \
         xxd \
         xz-utils \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* \
-    && ln -s /usr/bin/python3 /usr/bin/python
+    && locale-gen en_US.UTF-8 \
+    && rm -rf /var/lib/apt/lists/*
 
-# === Non-privileged user 'dev' (UID:GID 1000, dialout for USB, passwordless sudo) ===
-RUN groupadd -g 1000 dev \
-    && useradd -m -u 1000 -g dev -G dialout -s /bin/bash dev \
-    && echo "dev ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+# ---------------------------------------------------------------------------
+# Unprivileged user matching the host user under Podman keep-id.
+# ---------------------------------------------------------------------------
+RUN set -eux; \
+    userdel -r ubuntu 2>/dev/null || true; \
+    groupdel ubuntu 2>/dev/null || true; \
+    groupadd -g "${HOST_GID}" "${HOST_USER}"; \
+    useradd -u "${HOST_UID}" -g "${HOST_GID}" -m -d "${HOME}" -s /bin/bash "${HOST_USER}"; \
+    mkdir -p \
+        /workspace \
+        "${HOME}/.cache" \
+        "${HOME}/.ccache" \
+        "${HOME}/.config/opencode" \
+        "${HOME}/.local/share/opencode" \
+        "${HOME}/.local/state/opencode"; \
+    chown -R "${HOST_UID}:${HOST_GID}" "${HOME}" /workspace
 
-# === Workspace and toolchain layout (chown to dev upfront) ===
-RUN mkdir -p /esp/tools /esp/bin /workspace \
-    && chown -R dev:dev /esp /workspace
+# ---------------------------------------------------------------------------
+# Xtensa LX106 toolchain for ESP8266.
+# ---------------------------------------------------------------------------
+RUN set -eux; \
+    curl -fsSL -o /tmp/xtensa.tar.gz \
+        "${ESP_TOOLCHAIN_URL}"; \
+    echo "${ESP_TOOLCHAIN_SHA256}  /tmp/xtensa.tar.gz" | sha256sum -c -; \
+    mkdir -p /opt/esp8266; \
+    tar -xzf /tmp/xtensa.tar.gz -C /opt/esp8266; \
+    rm -f /tmp/xtensa.tar.gz; \
+    xtensa-lx106-elf-gcc --version
 
-# === ESP8266 RTOS SDK (cloned by 'dev' so file ownership is correct) ===
-WORKDIR /esp
-USER dev
-RUN git clone --recursive https://github.com/espressif/ESP8266_RTOS_SDK.git
-ENV IDF_PATH=/esp/ESP8266_RTOS_SDK
+# ---------------------------------------------------------------------------
+# ESP8266 RTOS SDK.
+# ---------------------------------------------------------------------------
+RUN set -eux; \
+    git clone \
+        --depth 1 \
+        --shallow-submodules \
+        --recursive \
+        --branch "${ESP_SDK_REF}" \
+        https://github.com/espressif/ESP8266_RTOS_SDK.git \
+        /opt/esp8266/ESP8266_RTOS_SDK; \
+    test "$(git -C /opt/esp8266/ESP8266_RTOS_SDK rev-parse HEAD)" = "${ESP_SDK_COMMIT}"; \
+    git config --global --add safe.directory /opt/esp8266/ESP8266_RTOS_SDK
 
-# === xtensa toolchain (installed as root for write access, then chown) ===
-USER root
-RUN wget -q -P /tmp https://dl.espressif.com/dl/xtensa-lx106-elf-gcc8_4_0-esp-2020r3-linux-amd64.tar.gz \
-    && tar -xzf /tmp/xtensa-lx106-elf-gcc8_4_0-esp-2020r3-linux-amd64.tar.gz -C /esp/tools \
-    && mv /esp/tools/xtensa-lx106-elf /esp/bin/ \
-    && rm -f /tmp/xtensa-lx106-elf-gcc8_4_0-esp-2020r3-linux-amd64.tar.gz \
-    && chown -R dev:dev /esp/bin /esp/tools
+# ---------------------------------------------------------------------------
+# Python environment for the SDK and esptool.
+#
+# setuptools is pinned below the version that removed pkg_resources, which is
+# still used by the ESP8266 SDK v3.4 tools.
+# ---------------------------------------------------------------------------
+RUN set -eux; \
+    python3 -m venv /opt/esp8266/venv; \
+    /opt/esp8266/venv/bin/pip install --no-cache-dir --upgrade \
+        "pip==24.3.1" \
+        "setuptools==80.9.0" \
+        "wheel==0.45.1"; \
+    /opt/esp8266/venv/bin/pip install --no-cache-dir \
+        -r /opt/esp8266/ESP8266_RTOS_SDK/requirements.txt
 
-# === opencode (global binary, accessible to all users) ===
-RUN curl -fsSL https://opencode.ai/install | bash \
-    && mv /root/.opencode/bin/opencode /usr/local/bin/opencode \
-    && chmod 0755 /usr/local/bin/opencode \
-    && rm -rf /root/.opencode
+# ---------------------------------------------------------------------------
+# OpenCode.
+# ---------------------------------------------------------------------------
+RUN set -eux; \
+    curl -fsSL -o /tmp/opencode.tar.gz \
+        "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64.tar.gz"; \
+    echo "${OPENCODE_SHA256}  /tmp/opencode.tar.gz" | sha256sum -c -; \
+    mkdir -p /tmp/opencode-bin; \
+    tar -xzf /tmp/opencode.tar.gz -C /tmp/opencode-bin; \
+    install -m 0755 \
+        "$(find /tmp/opencode-bin -maxdepth 2 -type f -name opencode | head -n 1)" \
+        /usr/local/bin/opencode; \
+    rm -rf /tmp/opencode-bin /tmp/opencode.tar.gz; \
+    opencode --version
 
-# === PATH (single source of truth, applies to both interactive and non-interactive) ===
-ENV PATH="/esp/bin/xtensa-lx106-elf/bin:/esp/ESP8266_RTOS_SDK/tools:/usr/local/bin:${PATH}"
+# The container starts as the unprivileged mapped user. Do not chown /workspace
+# from the entrypoint: rootless keep-id already maps file ownership correctly.
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
 
-# === pip dependencies (version-pinned for ubuntu 20.04 / python 3.8) ===
-RUN pip3 install --no-cache-dir --upgrade "pip==20.3.4" wheel \
-    && pip3 install --no-cache-dir \
-        "click>=5.0" \
-        "pyserial>=3.0" \
-        "future>=0.15.2" \
-        "cryptography>=2.1.4,<35" \
-        "pyparsing>=2.0.3,<2.4.0" \
-        "pyelftools>=0.22"
-
-# === Interactive shell niceties (sourced by bash login shells) ===
 RUN { \
-        echo 'export IDF_PATH=/esp/ESP8266_RTOS_SDK'; \
-        echo 'alias ll="ls -alF"'; \
-        echo 'alias gs="git status"'; \
-    } > /etc/profile.d/dev.sh
+        printf 'alias ll="ls -alF"\n'; \
+        printf 'alias gs="git status"\n'; \
+        printf 'export ESP8266_SDK_PATH="${IDF_PATH}"\n'; \
+    } > /etc/profile.d/indoor-logger.sh
 
-USER dev
+USER ${HOST_USER}
 WORKDIR /workspace
-CMD ["/bin/bash"]
+
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["opencode"]

@@ -1,57 +1,82 @@
-name: opencode-oneoff
+name: indoor-logger
+
+# Rootless Podman configuration.
+#
+# Build:
+#   ./scripts/dev.sh build
+#   podman-compose build builder
+#
+# OpenCode:
+#   ./scripts/dev.sh
+#
+# Shell:
+#   ./scripts/dev.sh bash
+#
+# USB devices are intentionally not declared statically. scripts/hardware.sh
+# detects the currently connected /dev/ttyUSB* and /dev/ttyACM* devices and
+# generates .runtime/compose.hardware.yml. That keeps the container usable when
+# only one ESP8266 board is connected.
 
 x-common: &common
-  build:
-    context: .
-    dockerfile: Dockerfile
-
-  # Project root is mounted here
+  image: indoor-logger-dev:latest
   working_dir: /workspace
-
-  # Run as the host user so files created in the bind mount keep host ownership
-  user: "${UID:-1000}:${GID:-1000}"
-
-  # dialout (GID 20) is needed for /dev/ttyUSB* access on the host
-  group_add:
-    - "20"
-
-  # XDG paths are redirected inside the workspace so the non-root user
-  # can always write to them; the real configs from the host are bind-mounted below
+  userns_mode: keep-id
+  user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
   environment:
-    - HOME=/workspace/.opencode-home
-    - XDG_CONFIG_HOME=/workspace/.opencode-home/.config
-    - XDG_DATA_HOME=/workspace/.opencode-home/.local/share
-    - XDG_CACHE_HOME=/workspace/.opencode-home/.cache
-
+    HOME: /home/${HOST_USER:-developer}
+    XDG_CONFIG_HOME: /home/${HOST_USER:-developer}/.config
+    XDG_DATA_HOME: /home/${HOST_USER:-developer}/.local/share
+    XDG_STATE_HOME: /home/${HOST_USER:-developer}/.local/state
+    XDG_CACHE_HOME: /home/${HOST_USER:-developer}/.cache
+    HOST_USER: ${HOST_USER:-developer}
+    IDF_PATH: /opt/esp8266/ESP8266_RTOS_SDK
+    ESP8266_SDK_PATH: /opt/esp8266/ESP8266_RTOS_SDK
+    ESP8266_TOOLCHAIN: /opt/esp8266/xtensa-lx106-elf
+    CCACHE_DIR: /home/${HOST_USER:-developer}/.ccache
   volumes:
-    # 1) Project source tree
+    # The project source tree.
     - ".:/workspace:rw"
 
-    # 2) opencode: configs + license/auth from the host
-    - "${HOME}/.config/opencode:/workspace/.opencode-home/.config/opencode:rw"
-    - "${HOME}/.local/share/opencode:/workspace/.opencode-home/.local/share/opencode:rw"
-    - "${HOME}/.cache/opencode:/workspace/.opencode-home/.cache/opencode:rw"
+    # Use the host OpenCode configuration and authentication directly.
+    - "${HOME}/.config/opencode:/home/${HOST_USER:-developer}/.config/opencode:rw"
+    - "${HOME}/.local/share/opencode:/home/${HOST_USER:-developer}/.local/share/opencode:rw"
+    - "${HOME}/.local/state/opencode:/home/${HOST_USER:-developer}/.local/state/opencode:rw"
 
-  # 3) USB programmer passthrough (CP2102 / CH340 / etc.)
-  devices:
-    - "/dev/ttyUSB0:/dev/ttyUSB0"
-    - "/dev/ttyUSB1:/dev/ttyUSB1"
-
-  # Allow esptool / idf.py monitor to manage tty devices
-  device_cgroup_rules:
-    - "c 188:* rmw"  # ttyUSB*
-    - "c 166:* rmw"  # ttyACM*
-
+    # Caches stay in named volumes owned by the container user.
+    - "opencode-cache:/home/${HOST_USER:-developer}/.cache"
+    - "ccache:/home/${HOST_USER:-developer}/.ccache"
+  group_add:
+    - keep-groups
+  cap_drop:
+    - ALL
+  security_opt:
+    - "no-new-privileges:true"
+    - "label=disable"
+  mem_limit: 8g
   tty: true
   stdin_open: true
 
 services:
-  # Interactive shell inside the container
-  bash:
+  # This service exists only to carry the build definition. Keeping build on a
+  # single service prevents podman-compose from building the same image twice.
+  builder:
     <<: *common
-    command: ["bash"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        HOST_UID: ${HOST_UID:-1000}
+        HOST_GID: ${HOST_GID:-1000}
+        HOST_USER: ${HOST_USER:-developer}
+        UBUNTU_MIRROR: ${UBUNTU_MIRROR:-archive.ubuntu.com}
+    command: ["true"]
 
-  # opencode TUI inside the container
-  opencode:
+  # Interactive OpenCode session. The same service also runs development shell
+  # commands through ./scripts/dev.sh bash.
+  dev:
     <<: *common
     command: ["opencode"]
+
+volumes:
+  opencode-cache:
+  ccache:
