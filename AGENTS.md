@@ -4,8 +4,8 @@
 
 ESP8266 embedded firmware monorepo (ESP8266 RTOS SDK / ESP-IDF style) with:
 - **Shared components**: SSD1306 OLED display driver, ENS160+AHT21 sensor drivers, WiFi manager, fonts
-- **Server app** (16MB ESP8266): STA WiFi, HTTP REST API, web dashboard, data aggregation, timezone handling
-- **Client app** (4MB/16MB ESP8266): OLED display, sensor readings, local storage, WiFi data sync to server
+- **Server app** (16MB ESP8266): STA WiFi (primary + backup with RSSI-based selection), HTTP REST API, web dashboard, data aggregation, timezone handling, per-client basic mode, CSV export
+- **Client app** (4MB/16MB ESP8266): OLED display, sensor readings, local storage, light sleep, WiFi data sync to server
 
 **WiFi Mode:** Both devices connect to your home router (STA-only). No AP mode.
 
@@ -15,18 +15,23 @@ C code only. All FreeRTOS and ESP SDK headers must be wrapped in `extern "C" {}`
 
 ## Development environment
 
-**All development runs inside a Docker container** based on `ubuntu:20.04` (image: `esp8266-env`).
+**All development runs inside a rootless Podman container** based on `ubuntu:22.04` (image: `indoor-logger-dev:latest`).
 
-- Container image built from `Dockerfile` at project root
-- `docker compose.yml` defines the runtime: bind-mounts the project, USB devices, and the host's opencode config/license
-- Project directory mounted at `/workspace`
-- SDK located at `/esp/ESP8266_RTOS_SDK`
-- Toolchain at `/esp/bin/xtensa-lx106-elf/bin`
-- Two USB serial devices passed through:
-  - `/dev/ttyUSB0` — **Client** (Wemos D1 Mini + OLED display + ENS160+AHT21 sensors)
-  - `/dev/ttyUSB1` — **Server** (Wemos D1 Mini, 16MB flash)
-- Container runs as the host user (UID:GID from `.env`) so files keep host ownership
-- `~/.config/opencode` and `~/.local/share/opencode` are bind-mounted, so the opencode **license/auth from the host** is used inside the container
+- Container image is built from `Dockerfile` at the project root and uses `docker-entrypoint.sh`
+- `compose.yml` defines the runtime: bind-mounts the project and host OpenCode configuration/authentication
+- `scripts/lib.sh` provides shared host/container configuration and reads the optional gitignored `.env.local`
+- `scripts/dev.sh` refreshes `.runtime/compose.hardware.yml`; only currently connected, supported ESP8266 serial adapters are passed through
+- Project directory is mounted at `/workspace`
+- SDK is located at `/opt/esp8266/ESP8266_RTOS_SDK`
+- Xtensa toolchain is located at `/opt/esp8266/xtensa-lx106-elf/bin`
+- SDK Python and `esptool` are located at `/opt/esp8266/venv/bin`
+- Two USB serial adapters are normally used:
+  - first detected adapter → `/dev/esp-client` (**Client**: Wemos D1 Mini + OLED + ENS160/AHT21)
+  - second detected adapter → `/dev/esp-server` (**Server**: Wemos D1 Mini, 16MB flash)
+- The stable names are aliases; original `/dev/ttyUSB*` paths are also passed through and remain fallbacks
+- Enumeration order is not guaranteed. Set `ESP_CLIENT_HOST` and `ESP_SERVER_HOST` in `.env.local` when the host devices must be pinned
+- Container uses `userns_mode: keep-id`; files created under `/workspace` keep host ownership
+- `~/.config/opencode` and `~/.local/share/opencode` are bind-mounted, so the OpenCode configuration and authentication from the host are used inside the container
 
 ### WiFi credentials file
 
@@ -35,18 +40,33 @@ Create `/workspace/wifi.env` (gitignored) before building:
 ```bash
 WIFI_SSID=MyHomeWiFi
 WIFI_PASS=MyPassword
+WIFI_SSID_2=MyBackupWiFi
+WIFI_PASS_2=MyBackupPassword
 SERVER_IP=192.168.1.100
 ```
 
-`WIFI_SSID` and `WIFI_PASS` are used by both apps. `SERVER_IP` is an optional fallback used by the client when UDP broadcast discovery is blocked by the router.
+`WIFI_SSID` and `WIFI_PASS` are used by both apps. `WIFI_SSID_2` / `WIFI_PASS_2` are optional second networks; when set, both apps use RSSI-based dual-STA selection (see Server WiFi STA mode below). `SERVER_IP` is an optional fallback used by the client when UDP broadcast discovery is blocked by the router.
 
 ### Run commands (from project root on the host)
 
 | Action | Command |
 |---|---|
-| Build image (first time, or after Dockerfile change) | `docker compose build` |
-| Interactive shell | `docker compose run --rm bash` |
-| opencode TUI | `docker compose run --rm opencode` |
+| Build image (first time, or after Dockerfile change) | `./scripts/dev.sh build` |
+| Environment health check (host + container) | `./scripts/dev.sh doctor` |
+| Interactive shell | `./scripts/dev.sh bash` |
+| OpenCode TUI | `./scripts/dev.sh` |
+| Build client | `./scripts/dev.sh ./scripts/build.sh client` |
+| Build server | `./scripts/dev.sh ./scripts/build.sh server` |
+| Flash client | `./scripts/dev.sh ./scripts/flash.sh client` |
+| Flash server | `./scripts/dev.sh ./scripts/flash.sh server` |
+| Monitor client | `./scripts/dev.sh ./scripts/monitor.sh client` |
+| Monitor server | `./scripts/dev.sh ./scripts/monitor.sh server` |
+| Check chip/flash | `./scripts/dev.sh ./scripts/chip-info.sh client` |
+| Update pinned tools | `./scripts/update-tools.sh --check` |
+
+Host serial access requires membership in the distribution's serial group
+(`dialout` or `uucp`). Use `sudo ./scripts/setup-host.sh` for persistent udev
+and sysusers configuration, then start a new login session.
 
 ## Build system
 
@@ -55,10 +75,10 @@ SERVER_IP=192.168.1.100
 ### Setup
 
 ```bash
-export IDF_PATH=/esp/ESP8266_RTOS_SDK
+export IDF_PATH=/opt/esp8266/ESP8266_RTOS_SDK
 ```
 
-This is already set in the Docker image via `ENV`.
+This is already set by the Podman image and its entrypoint.
 
 ### Auto-generated partition tables
 
@@ -107,12 +127,16 @@ you run the wrapper or the second `idf.py build`:
 | Configure (server) | `cd apps/server && idf.py menuconfig` |
 | Build (client) | `cd apps/client && idf.py build` |
 | Build (server) | `cd apps/server && idf.py build` |
-| Flash (client) | `cd apps/client && idf.py -p /dev/ttyUSB0 flash` |
-| Flash (server) | `cd apps/server && idf.py -p /dev/ttyUSB1 flash` |
-| Monitor (client) | `cd apps/client && idf.py -p /dev/ttyUSB0 monitor` |
-| Monitor (server) | `cd apps/server && idf.py -p /dev/ttyUSB1 monitor` |
-| Erase flash (client) | `cd apps/client && idf.py -p /dev/ttyUSB0 erase_flash` |
-| Erase flash (server) | `cd apps/server && idf.py -p /dev/ttyUSB1 erase_flash` |
+| Flash (client) | `cd apps/client && idf.py -p /dev/esp-client flash` |
+| Flash (server) | `cd apps/server && idf.py -p /dev/esp-server flash` |
+| Monitor (client) | `cd apps/client && idf.py -p /dev/esp-client monitor` |
+| Monitor (server) | `cd apps/server && idf.py -p /dev/esp-server monitor` |
+| Erase flash (client) | `cd apps/client && idf.py -p /dev/esp-client erase_flash` |
+| Erase flash (server) | `cd apps/server && idf.py -p /dev/esp-server erase_flash` |
+
+The preferred device names come from `scripts/hardware.sh`. If no alias exists,
+the project scripts fall back to `/dev/ttyUSB0` for the client and `/dev/ttyUSB1`
+for the server.
 
 The `xtensa-lx106-elf-*` toolchain binaries are already in `PATH`.
 
@@ -124,7 +148,8 @@ partition size, so the storage fills all the flash that was allocated to it:
 - Client: `max_records = (spiffs_total - 32 KB reserve - header) / sizeof(record)`.
   On 4 MB flash with ~3 MB SPIFFS this is ~136,000 records (was 5,000).
 - Server: `max_records_per_client = (spiffs_total - 32 KB reserve) /
-  DATA_STORE_MAX_CLIENTS / (sizeof(record) + header)`.
+  DATA_STORE_MAX_CLIENTS / sizeof(record)`. The per-file header is absorbed
+  by the reserve.
   On 16 MB flash with ~14 MB SPIFFS this is ~65,000 records per client (was 10,000).
 
 When flashing a new image that changes the partition layout, run
@@ -145,18 +170,41 @@ size and the per-file ring buffer header is reinitialised.
 ├── apps/
 │   ├── server/                 # Server application (16MB Flash ESP8266)
 │   │   ├── CMakeLists.txt
-│   │   ├── main/               # main.c, data_store.c, client_registry.c, http_server.c
-│   │   ├── Kconfig.projbuild   # WiFi SSID/pass options
+│   │   ├── main/               # main.c, data_store.c, client_registry.c, http_server.c, web_ui.h
+│   │   │   └── Kconfig.projbuild   # WiFi SSID/pass (primary + backup)
 │   │   └── sdkconfig
 │   └── client/                 # Client application (4MB ESP8266)
 │       ├── CMakeLists.txt
 │       ├── main/               # main.c, button.c, data_storage.c, wifi_sync.c
-│       ├── Kconfig.projbuild   # Client ID, display timeout, WiFi SSID/pass, server IP
+│       │   └── Kconfig.projbuild   # Client ID, display timeout, WiFi SSID/pass (primary + backup)
 │       └── sdkconfig
 │   (partition tables for both apps are auto-generated by
 │    cmake/generate_partitions.py at build time)
+├── schema/                     # KiCad PCB project (ENS160+AHT21 sensor shield,
+│                               #  footprints, symbols, production outputs)
+├── scripts/
+│   ├── build.sh                # Two-pass build wrapper
+│   ├── chip-info.sh            # ESP8266 chip/flash identification
+│   ├── dev.sh                  # Podman/OpenCode launcher
+│   ├── doctor.sh               # Host environment checks
+│   ├── doctor-container.sh     # Container environment checks
+│   ├── flash.sh                # Client/server flash wrapper
+│   ├── hardware.sh             # Connected USB-device override generator
+│   ├── lib.sh                  # Shared script configuration
+│   ├── monitor.sh              # Client/server serial monitor
+│   ├── README.md               # Script execution contexts and options
+│   ├── setup-host.sh           # Persistent udev/group setup
+│   └── update-tools.sh         # Dockerfile version-pin updater
+├── rules/
+│   ├── language.md             # OpenCode response/file language rules
+│   └── workflow.md             # Git, device and temporary-file workflow rules
+├── .opencode/
+│   └── agents/ask.md           # Read-only project chat agent
+├── compose.yml                 # Rootless Podman services
+├── docker-entrypoint.sh        # ESP8266 environment initialization
+├── Dockerfile                  # ESP8266 SDK, Xtensa toolchain and OpenCode
+├── .runtime/                   # Generated Podman hardware overrides
 ├── wifi.env                    # WiFi credentials (gitignored)
-├── TODO.md
 ├── AGENTS.md
 └── README.md
 ```
@@ -170,9 +218,10 @@ size and the per-file ring buffer header is reinitialised.
 | Interval | Value | Description |
 |---|---|---|
 | Sensor read | 5 minutes (300000 ms) | Reads AHT21 + ENS160, stores record to SPIFFS |
-| WiFi sync | 10 minutes (600000 ms, configurable) | Uploads up to 50 unsynced records to server |
-| Display switch | 3 seconds (3000 ms) | Toggles between screen 0 and screen 1 |
-| Sleep cycle | 100 ms - 10 min | `esp_light_sleep_start()` — blocks until timer or GPIO wake |
+| WiFi sync | Server-driven (default 600 s, floor 60 s) | Uploads up to 50 unsynced records per cycle (`UPLOAD_BATCH_SIZE`) |
+| Display switch | 4 seconds (4000 ms) | Cycles through display screens (3 normal, 2 in basic mode) |
+| Display on-time | 12 seconds (4000 ms x screens) | Total time display stays on after a button press |
+| Sleep cycle | 5 minutes | `esp_light_sleep_start()` — blocks until timer or GPIO wake |
 
 ## Client power saving modes
 
@@ -202,17 +251,18 @@ The client supports the following sleep modes, ordered by power consumption (low
 The client uses light sleep mode with WiFi stop/start cycles. This provides ~0.7-3 mA power consumption with both timer and button wake-up support.
 
 ```
-[Boot] → WiFi connect → sensor read + upload → WiFi stop → light sleep
-[Timer wake] → WiFi start → sensor read + upload → WiFi stop → light sleep
-[Button wake] → display ON 6s → light sleep (no WiFi)
+[Boot] → WiFi connect → sensor read + upload → WiFi stop → light sleep (timer 5 min)
+[Timer wake] → sensor read + upload cycle → WiFi stop → light sleep (timer 5 min)
+[Button wake] → sensor read + display ON 12s (3 screens × 4s) + upload cycle → WiFi stop → light sleep
 ```
 
 **Key implementation details:**
-- `button_enable_wakeup()` configures GPIO12 with `GPIO_INTR_LOW_LEVEL` before each sleep
+- `button_enable_wakeup()` configures GPIO12 with `GPIO_INTR_LOW_LEVEL` (level-triggered RTC wake source) before each sleep
 - `esp_light_sleep_start()` blocks until wake (timer or GPIO)
-- After timer wake: `esp_wifi_start()` triggers auto-reconnect via WIFI_EVENT_STA_START
-- After button wake: display updates, no WiFi needed, returns to sleep
+- Button wake runs a full cycle: sensor read, display sequence, and an upload (which also syncs server time); a sensor failure skips WiFi and goes back to sleep
+- `client_adjust_time_after_sleep()` adds the planned sleep duration to the system clock after each wake
 - RAM preserved during light sleep, so static variables retain values
+- Time is never taken from NTP on the client; it is set from the server timestamp in the upload response
 
 ### Client sync state machine
 
@@ -220,15 +270,17 @@ The client operates in one of three states:
 
 | State | Behavior | Transition |
 |---|---|---|
-| `STATE_DISCOVERING` | Connect to WiFi, try UDP broadcast discovery for `CONFIG_CLIENT_DISCOVER_TIMEOUT_MS` | On server found or fallback IP configured → `CONNECTED`; on WiFi failure → `AUTONOMOUS` |
-| `STATE_CONNECTED` | Upload up to 50 records, apply server config (time, sync interval, name, timezone), sleep for sync interval | On upload failure → `AUTONOMOUS` |
+| `STATE_DISCOVERING` | Connect to WiFi (dual-SSID), try UDP broadcast discovery for `CONFIG_CLIENT_DISCOVER_TIMEOUT_MS` | On server found or fallback IP configured → `CONNECTED`; on WiFi failure → `AUTONOMOUS` |
+| `STATE_CONNECTED` | Upload up to 50 records, apply server config (time, sync interval, name, timezone, basic mode, client-id reassignment), sleep for sync interval (floored at 60 s) | On repeated upload failure → `AUTONOMOUS` |
 | `STATE_AUTONOMOUS` | Continue sensor reads and local storage, retry discovery every `CONFIG_CLIENT_RETRY_INTERVAL_MS` | On successful discovery → `CONNECTED` |
+
+**Basic mode:** when the server has `basic_mode` enabled for a client, the upload response sets it, it is stored in NVS (`client:basic_mode`), ENS160 reads are skipped, the JSON omits `c`/`v`/`a` fields, and the display cycles only 2 screens.
 
 ### Light sleep architecture
 
-For lower power (~0.7-3 mA), use light sleep. WiFi must be stopped before sleep. After wake:
-- **Button press**: display on for 6s, no WiFi needed → sleep again
-- **Timer (5 min)**: restart WiFi → read sensors → upload → stop WiFi → sleep again
+For lower power (~0.7-3 mA), the client uses light sleep. WiFi must be stopped before sleep. After wake:
+- **Button press**: sensor read, display on for 12s (screens cycle), full upload cycle (WiFi + time sync) → sleep again
+- **Timer (5 min)**: sensor read → upload cycle → stop WiFi → sleep again
 
 WiFi stop/start takes ~2–5 s per cycle.
 
@@ -254,23 +306,30 @@ To enable button wake from deep sleep:
 
 The client must be configured for the chosen power mode (default: light sleep).
 
-## Client OLED display — dual-screen layout (128×32)
+## Client OLED display — triple-screen layout (128×32)
 
-Two screens cycle every 3 seconds (display is ON for 6s total). GLCD 5×7 font at 2× scale (12px/char, 14px tall).
+Three screens cycle every 4 seconds (display stays ON for 12 s total after a button press; 2 screens in basic mode). GLCD 5×7 font at 2× scale (12px/char, 14px tall).
 
-### Screen 0 — Temperature + Time
+### Screen 0 — Temp + Humidity + Time
 ```
-       27.5C         (centered)
-     01:23:45        (centered, HH:MM:SS time)
-```
-
-### Screen 1 — Humidity + Air Quality
-```
-46%RH 754e          (humidity, eCO2)
-252TV AQI3          (TVOC, Air Quality Index)
+     27.5C 46%        (centered)
+     01:23:45         (centered, HH:MM:SS time; "--:--:--" until synced)
 ```
 
-`update_display()` is called on button press (screen 0), then at 3s (switch to screen 1), and on every sensor read (every 5 minutes).
+### Screen 1 — Air Quality (name instead, in basic mode)
+```
+CO2 754             (eCO2 ppm)
+VOC 252 A3          (TVOC ppb, Air Quality Index)
+```
+
+### Screen 2 — Assigned name
+```
+     living_room       (centered; "not_defined" if unset)
+```
+
+A transient ID overlay shows the client ID (or assigned name, scale auto-fit 3×/2×/1×) for a few seconds after the server changes `client:id` in NVS (`client_check_id_change_and_show()`).
+
+`update_display()` is called on every screen switch while the display is active, on button wake, and on sensor reads while the display is on. On sensor init failure the display shows a `SENSOR / ERROR` screen instead.
 
 ## Agent rules for the codebase and building
 
@@ -314,15 +373,17 @@ ESP-IDF v3.4 for ESP8266 does not have `esp_task_wdt_add()`. Only `esp_task_wdt_
 
 ### ENS160 upload JSON — conditional fields
 
-When `ENS160_ENABLE=1` (default), upload JSON includes eCO2/TVOC/AQI:
+The client sends the client ID and assigned name as top-level fields. When `ENS160_ENABLE=1` (default) and basic mode is off, upload JSON includes eCO2/TVOC/AQI:
 ```json
-{"readings":[{"ts":123,"up":456,"t":27.0,"h":46,"c":754,"v":252,"a":3}]}
+{"id":"living_room","name":"Living Room","readings":[{"ts":123,"up":456,"t":27.0,"h":46,"c":754,"v":252,"a":3}]}
 ```
-When `ENS160_ENABLE=0`, the JSON omits `c`, `v`, `a` fields:
+When ENS160 is disabled at compile time or basic mode is on, the JSON omits `c`, `v`, `a` fields:
 ```json
-{"readings":[{"ts":123,"up":456,"t":27.0,"h":46}]}
+{"id":"living_room","name":"Living Room","readings":[{"ts":123,"up":456,"t":27.0,"h":46}]}
 ```
-The server handles both formats (missing fields default to 0).
+The server handles both formats (missing fields default to 0) and also accepts a bare readings array. Field aliases `temp`/`hum`/`eco2`/`tvoc`/`aqi` are accepted. Records with a plausible `ts` (> 2020-01-01) keep the client timestamp; otherwise the server timestamp is used.
+
+The upload response contains `status`, `accepted`, `timestamp`, `sync_interval`, `name`, `timezone`, `basic_mode`, and `client_id` (the last one differs from the request when the server has reassigned the client ID).
 
 ### `httpd_resp_send_err()` does not exist in ESP-IDF v3.4 HTTP server
 
@@ -424,19 +485,23 @@ The interval is included in the upload response (`{"sync_interval":600}`) and ap
 | `CONFIG_SERVER_BACKUP_SSID` | `""` | Backup WiFi SSID (switch after 3 consecutive NO_AP_FOUND) |
 | `CONFIG_SERVER_BACKUP_PASS` | `""` | Backup WiFi password |
 
-Credentials can also be stored in NVS (`wifi:sta_ssid`, `wifi:sta_pass`). NVS takes precedence over Kconfig.
+Credentials can also be stored in NVS (`wifi:sta_ssid`, `wifi:sta_pass`, `wifi:sta_ssid2`, `wifi:sta_pass2`). NVS takes precedence over `wifi.env` and Kconfig.
 
 ### Client (`apps/client/main/Kconfig.projbuild`)
 
 | Option | Default | Description |
 |---|---|---|
-| `CONFIG_CLIENT_ID` | `test_client` | Client identifier for uploads |
-| `CONFIG_CLIENT_DISPLAY_TIMEOUT_SEC` | 10 | Display auto-off timeout (0 = always-on) |
-| `CONFIG_CLIENT_WIFI_SSID` | `""` | WiFi SSID (same as server) |
-| `CONFIG_CLIENT_WIFI_PASS` | `""` | WiFi password (same as server) |
-| `CONFIG_CLIENT_DISCOVER_TIMEOUT_MS` | 3000 | UDP broadcast discovery timeout |
+| `CONFIG_CLIENT_ID` | `test_client` | Client identifier for uploads (overridden by NVS `client:id`) |
+| `CONFIG_CLIENT_DISPLAY_TIMEOUT_SEC` | 0 | Legacy option, not referenced by current code (display length is `DISPLAY_SCREEN_INTERVAL_MS` × number of screens) |
+| `CONFIG_CLIENT_WIFI_SSID` | `""` | Primary WiFi SSID (overridden by `wifi.env`) |
+| `CONFIG_CLIENT_WIFI_PASS` | `""` | Primary WiFi password |
+| `CONFIG_CLIENT_BACKUP_SSID` | `""` | Backup WiFi SSID (overridden by `WIFI_SSID_2` in `wifi.env`) |
+| `CONFIG_CLIENT_BACKUP_PASS` | `""` | Backup WiFi password |
+| `CONFIG_CLIENT_DISCOVER_TIMEOUT_MS` | 30000 | UDP broadcast discovery timeout (range 5000–120000) |
 | `CONFIG_CLIENT_RETRY_INTERVAL_MS` | 3600000 | Autonomous mode retry interval |
 | `CONFIG_CLIENT_DEFAULT_SYNC_INTERVAL_SEC` | 600 | Default sync interval until server config is received |
+
+Client runtime state also lives in NVS namespace `client`: `id` (server-assigned ID change), `name` (server-assigned display name), `basic_mode`.
 
 ## Self-test at startup
 
@@ -459,26 +524,20 @@ The `ens160.h` header provides `ENS160_ENABLE` (default 1). Set to 0 before incl
 #define ENS160_ENABLE 0
 #include "ens160.h"
 ```
-When disabled: ENS160 init, read, and set_env calls are compiled out. Temperature/humidity from AHT21 still works. Display shows "ENS warming..." placeholder.
+When disabled: ENS160 init, read, and set_env calls are compiled out. Temperature/humidity from AHT21 still works. Upload JSON omits the eCO2/TVOC/AQI fields and the display shows only 2 screens (basic-mode layout).
 
 ## Server WiFi STA mode
 
-The server connects to your home router in STA-only mode (no AP). STA credentials are stored in NVS namespace `wifi` with keys `sta_ssid` and `sta_pass`:
+The server runs STA-only (no AP): it connects to your home router and hosts the HTTP API on the DHCP-assigned IP. It uses `wifi_manager_init_sta_dual()` with two candidate networks (primary + optional backup); at boot and on disconnect events the manager scans both networks and selects the one with the strongest RSSI (`wifi_manager_rescan_and_switch()`).
 
-```bash
-# Set STA credentials (one-time, via custom firmware or provisioning)
-nvs_set_str("wifi", "sta_ssid", "MyHomeWiFi");
-nvs_set_str("wifi", "sta_pass", "MyPassword");
-```
-
-If no STA credentials exist in NVS, the server uses credentials from Kconfig (`CONFIG_SERVER_STA_SSID`, `CONFIG_SERVER_STA_PASS`). If both are empty, the server will not connect to WiFi.
+Credentials resolution order: NVS namespace `wifi` (`sta_ssid`/`sta_pass`, secondary network `sta_ssid2`/`sta_pass2`) → `wifi.env` (`WIFI_SSID`/`WIFI_PASS`, `WIFI_SSID_2`/`WIFI_PASS_2`) → Kconfig (`CONFIG_SERVER_STA_SSID`, `CONFIG_SERVER_BACKUP_SSID`). If everything is empty, the server will not connect to WiFi.
 
 The `wifi_manager` automatically retries connection with different delays:
 - Network not found: retry every 60 seconds
 - Wrong password: retry every 3600 seconds (1 hour)
 - Other errors: retry every 60 seconds
 
-After 3 consecutive `NO_AP_FOUND` events, the manager automatically switches to the backup SSID (if configured). On next connection, it switches back to primary.
+After 3 consecutive `NO_AP_FOUND` events, the manager automatically switches to the backup SSID (if configured). On next connection, it switches back to primary. The client uses the same dual-SSID mechanism (`CONFIG_CLIENT_BACKUP_SSID`/`PASS` or `WIFI_SSID_2`/`WIFI_PASS_2` in `wifi.env`).
 
 ### UDP Broadcast Discovery
 
@@ -671,14 +730,24 @@ for (int addr = 1; addr < 127; addr++) {
 
 #### Serial debug output
 
-Use `printf()` in `app_main()` — output appears on UART0 at 74880 baud. Read from Docker:
+Use `printf()` in `app_main()` — runtime log output appears on UART0 at **115200** baud (boot ROM / reset messages print at 74880). Read it from the Podman container:
+
+Prefer the project wrapper. It automatically selects the stable container alias
+and falls back to the corresponding `/dev/ttyUSB*` device:
+
+```bash
+./scripts/dev.sh ./scripts/monitor.sh client
+./scripts/dev.sh ./scripts/monitor.sh server
+```
+
+A manual one-shot capture inside the container:
 
 ```python
 python3 -c "
 import serial, time
 import sys
-port = sys.argv[1] if len(sys.argv) > 1 else '/dev/ttyUSB0'
-ser = serial.Serial(port, 74880, timeout=1)
+port = sys.argv[1] if len(sys.argv) > 1 else '/dev/esp-client'
+ser = serial.Serial(port, 115200, timeout=1)   # 74880 for bootloader logs
 ser.dtr = False; ser.rts = True; time.sleep(0.1); ser.rts = False; time.sleep(2)
 buf = b''; deadline = time.time() + 5
 while time.time() < deadline:
@@ -686,11 +755,12 @@ while time.time() < deadline:
     if data: buf += data
     elif len(buf) > 0: break
 ser.close(); print(buf.decode('utf-8', errors='replace'))
-" /dev/ttyUSB0   # Client
-# or: " /dev/ttyUSB1   # Server
+" /dev/esp-client   # Client
+# or: " /dev/esp-server   # Server
 ```
 
-**Note:** `idf.py monitor` does not work inside Docker (termios error). Use the Python script above instead.
+**Note:** `idf.py monitor` may fail in the container with a termios error. Use
+`scripts/monitor.sh`, the Python script above, or `picocom` instead.
 
 ## Wiring / I2C bus layout
 
@@ -722,16 +792,16 @@ Wemos D1 Mini                    I2C Bus (shared SDA + SCL)
 | Type | Momentary tactile switch (NO - normally open) |
 | GPIO | D6 (GPIO12) = input with internal pull-up, D5 (GPIO14) = output LOW |
 | Wiring | Button connects D5 (GPIO14) and D6 (GPIO12) |
-| Interrupt | GPIO_INTR_NEGEDGE (falling edge on press) |
 | Active | Low (pressed = GPIO12 reads 0) |
-| ISR | `vTaskNotifyGiveFromISR` → wakes `client_task` immediately |
-| Behavior | Press → display ON for 6 seconds (2 screens × 3s), then auto-off |
+| Polling | `button_is_pressed_debounced()` (50 ms debounce, 5 s long-press ignore) in the main loop |
+| Light-sleep wake | `gpio_wakeup_enable(GPIO12, GPIO_INTR_LOW_LEVEL)` before `esp_light_sleep_start()` |
+| Behavior | Press → wake → sensor read + display ON for 12 s (3 screens × 4 s) + upload cycle, then auto-off and sleep |
 
 ```
 Wemos D1 Mini
 ┌─────────────┐
 │ D5 (GPIO14) ├────┐   output LOW (always GND)
-│ D6 (GPIO12) ├────┤   input + pull-up, NEGEDGE interrupt
+│ D6 (GPIO12) ├────┤   input + pull-up, polled; LOW wakes light sleep
 └─────────────┘    │
                 ┌──┴──┐
                 │ BTN │  (tactile switch, NO)
@@ -754,11 +824,11 @@ No address conflicts exist. All three devices can coexist on the same bus.
 ## Architecture
 
 - `apps/server/main/main.c` — Server entry: NVS → data_store → registry_load → WiFi (STA-only) → SNTP → HTTP server start → main loop with stale checker
-- `apps/server/main/http_server.c` — HTTP REST API handlers, web UI, sync interval/timezone config
+- `apps/server/main/http_server.c` — HTTP REST API handlers (19 URIs incl. CSV export, aggregated data, client rename/re-ID/delete, basic mode), web UI, sync interval/timezone config
 - `apps/server/main/data_store.c` — Per-client SPIFFS ring buffer for sensor records
-- `apps/server/main/client_registry.c` — Client metadata (name, online status, IP)
+- `apps/server/main/client_registry.c` — Client metadata (name, online status, IP, basic mode), pending ID mappings, NVS persistence, staleness check
 - `apps/client/main/main.c` — Client entry: NVS → display_init → sensor init → storage init → WiFi sync init → separate FreeRTOS task `client_task` for main loop (sensor reads, display updates, WiFi sync)
-- `apps/client/main/wifi_sync.c` — UDP discovery, HTTP upload, server config parsing (time/interval/name/timezone)
+- `apps/client/main/wifi_sync.c` — UDP discovery, HTTP upload, server config parsing (time/interval/name/timezone/basic mode), NVS-persisted client identity (`client:id`, `client:name`, `client:basic_mode`)
 - `apps/client/main/data_storage.c` — Local SPIFFS ring buffer for unsynced records
 - `components/display/` — C Display wrapper around `ssd1306.c` SSD1306 driver (third-party, MIT licensed)
 - `components/sensors/` — ENS160 and AHT21 I2C sensor drivers
@@ -769,11 +839,11 @@ No address conflicts exist. All three devices can coexist on the same bus.
 
 - `wifi.env` — WiFi credentials and optional fallback server IP (gitignored, loaded at build time by `cmake/wifi_config.cmake`)
 - `sdkconfig` — ESP-IDF project configuration (gitignored, local only)
-- ESP-IDF version: v3.4-110-gd412ac60
+- ESP-IDF version: v3.4 (`release/v3.4` branch, pinned to `5735073` in `Dockerfile`)
 - Flash mode: QIO, 40 MHz
 - Flash size: **4 MB for client, 16 MB for server** (auto-detected by `boot:` from partition table)
 - CPU frequency: 80 MHz
-- Monitor baud: 74880
+- Monitor baud: 115200 runtime, 74880 bootloader (use `BAUD=74880 ./scripts/monitor.sh …`)
 
 Credential priority for both apps: **NVS** → **`wifi.env`** → **Kconfig defaults**.
 

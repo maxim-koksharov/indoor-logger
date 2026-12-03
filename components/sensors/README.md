@@ -52,7 +52,7 @@ Default is 1 (enabled).
 ens160_init(I2C_NUM_0);
 aht21_init(I2C_NUM_0);
 
-// Read every 5 seconds
+// Read each sensor cycle (client: every 5 minutes or on wake)
 aht21_data_t aht = {0};
 ens160_data_t ens = {0};
 

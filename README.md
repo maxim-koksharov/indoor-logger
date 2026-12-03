@@ -56,10 +56,15 @@ All three I2C devices share a single bus (bus 0):
 ## Build System
 
 The project uses the standard ESP-IDF CMake build system.
-**SDK**: ESP8266 RTOS SDK v3.4 (`/esp/ESP8266_RTOS_SDK`)
-**Toolchain**: `/esp/bin/xtensa-lx106-elf/bin`
+**SDK**: ESP8266 RTOS SDK v3.4 (`/opt/esp8266/ESP8266_RTOS_SDK`)
+**Toolchain**: `/opt/esp8266/xtensa-lx106-elf/bin`
 
-All commands run inside the Docker container (see `AGENTS.md` for build/run instructions).
+All commands run inside the rootless Podman container:
+
+```bash
+./scripts/dev.sh build
+./scripts/dev.sh bash
+```
 
 ### Menuconfig (one-time setup)
 
@@ -74,22 +79,37 @@ idf.py -C apps/server menuconfig
 ### Build
 
 ```bash
-idf.py -C apps/client build
-idf.py -C apps/server build
+./scripts/dev.sh ./scripts/build.sh client
+./scripts/dev.sh ./scripts/build.sh server
+```
+
+For the standard `idf.py` wrappers, start a shell first:
+
+```bash
+./scripts/dev.sh bash -lc 'cd /workspace/apps/client && idf.py build'
+./scripts/dev.sh bash -lc 'cd /workspace/apps/server && idf.py build'
 ```
 
 ### Flash
 
 ```bash
-idf.py -C apps/client -p /dev/ttyUSB0 flash
-idf.py -C apps/server -p /dev/ttyUSB1 flash
+./scripts/dev.sh ./scripts/flash.sh client
+./scripts/dev.sh ./scripts/flash.sh server
+```
+
+Use `BAUD=74880` with `scripts/monitor.sh` when capturing a bootloader log. The
+monitor command does not flash the board.
+
+```bash
+./scripts/dev.sh ./scripts/monitor.sh client
+./scripts/dev.sh ./scripts/monitor.sh server
 ```
 
 ### Clean
 
 ```bash
-idf.py -C apps/client fullclean
-idf.py -C apps/server fullclean
+./scripts/dev.sh bash -lc 'cd /workspace/apps/client && idf.py fullclean'
+./scripts/dev.sh bash -lc 'cd /workspace/apps/server && idf.py fullclean'
 ```
 
 > For the full command list, including monitor and erase, see `AGENTS.md`.
@@ -102,11 +122,13 @@ WiFi SSID and password are read from `/workspace/wifi.env` at build time. Create
 cat > /workspace/wifi.env <<EOF
 WIFI_SSID=MyHomeWiFi
 WIFI_PASS=MyPassword
+WIFI_SSID_2=MyBackupWiFi
+WIFI_PASS_2=MyBackupPassword
 SERVER_IP=192.168.1.100
 EOF
 ```
 
-`SERVER_IP` is optional. It is used by the client as a fallback when UDP broadcast discovery is blocked by the router.
+`WIFI_SSID_2`/`WIFI_PASS_2` are optional (second network for RSSI-based dual-STA selection). `SERVER_IP` is optional. It is used by the client as a fallback when UDP broadcast discovery is blocked by the router.
 
 You can still override credentials via `menuconfig` or NVS if needed.
 
@@ -117,7 +139,7 @@ idf.py -C apps/server menuconfig
 # Server Configuration → Primary WiFi SSID & Password
 #                      → Backup WiFi SSID & Password (optional)
 idf.py -C apps/server build
-idf.py -C apps/server -p /dev/ttyUSB1 flash
+./scripts/dev.sh ./scripts/flash.sh server
 ```
 
 **Operating mode:**
@@ -146,7 +168,7 @@ idf.py -C apps/client menuconfig
 #                      → WiFi SSID (same as server)
 #                      → WiFi password (same as server)
 idf.py -C apps/client build
-idf.py -C apps/client -p /dev/ttyUSB0 flash
+./scripts/dev.sh ./scripts/flash.sh client
 ```
 
 **Operating mode:**
@@ -169,18 +191,21 @@ It lets you change build parameters without editing source files:
 **For the client** (`Client Configuration`):
 - `Client device identifier` — unique device ID (default `test_client`).
   Used as `?id=<client_id>` when uploading to the server.
-- `Display timeout` — auto-off timeout in seconds (0 = always on).
+- `Display auto-off timeout` — legacy option, ignored by the current
+  button/light-sleep logic.
 - `Discovery timeout / retry interval / default sync interval` — discovery and sync behavior.
 
 Changes are saved in `sdkconfig` and applied on `idf.py build`.
 The config options are exposed in code as `CONFIG_CLIENT_ID`, etc.
 
-**Display:** Off by default. Turns on for 6 seconds on a button press
-(2 screens × 3 seconds: temp/time → CO₂/VOC/AQI).
+**Display:** Off by default. Turns on for 12 seconds on a button press
+(3 screens × 4 seconds: temp/humidity/time → CO₂/VOC/AQI → assigned name;
+2 screens in basic mode). A button wake also reads the sensors and runs an
+upload cycle.
 
 ### Serial Monitor
 
-`idf.py monitor` does not work inside Docker (termios error).
+`idf.py monitor` may fail inside the container with a termios error.
 Use this Python script instead:
 
 ```bash
@@ -200,133 +225,103 @@ ser.close(); print(buf.decode('utf-8', errors='replace'))
 ## USB Connection & Serial Debug
 
 Both ESP8266 boards are connected to the host via USB and are passed through to the
-container by `docker compose.yml`. All build, flash, and serial debug commands
+container by `compose.yml` and `scripts/hardware.sh`. All build, flash, and serial debug commands
 work **from inside the container** — there is no need to switch to the host shell.
 
 ### Device Mapping
 
-| Host device | Board | Used for |
+| Detected adapter | Board | Container device |
 |---|---|---|
-| `/dev/ttyUSB0` | Client (Wemos D1 Mini + OLED + ENS160 + AHT21) | Flash, monitor, debug |
-| `/dev/ttyUSB1` | Server (Wemos D1 Mini, 16MB flash) | Flash, monitor, debug |
+| First supported USB-UART | Client | `/dev/esp-client`, original `/dev/ttyUSB*` |
+| Second supported USB-UART | Server | `/dev/esp-server`, original `/dev/ttyUSB*` |
 
-The container is configured with:
-- `devices:` passing `/dev/ttyUSB0` and `/dev/ttyUSB1` through
-- `device_cgroup_rules: c 188:* rmw` to allow `esptool` / `idf.py` to manage them
-- `group_add: ["20"]` (the `dialout` group on the host) so the in-container `dev` user
-  can read/write serial ports without `sudo`
+Supported adapters are FT232 `0403:6001`, CH340/CH341 `1a86:7523` or
+`1a86:5523`, and CP2102 `10c4:ea60`. Unrelated serial devices (for example a
+Steam Controller ACM port) are not passed through. Pin the physical devices by
+creating `.env.local` with:
+
+```bash
+ESP_CLIENT_HOST=/dev/ttyUSB0
+ESP_SERVER_HOST=/dev/ttyUSB1
+```
+
+The container is configured for rootless Podman:
+- `scripts/hardware.sh` detects supported ESP8266 USB-UART adapters and writes
+  their passthrough to `.runtime/compose.hardware.yml`
+- `userns_mode: keep-id` and `group_add: keep-groups` map the host user and its
+  serial-group membership into the container
+- `device_cgroup_rules` are intentionally not used because rootless Podman does
+  not support them
 
 ### Verifying the connection
 
-Open a shell in the container and check that the devices are visible:
+Run the complete host and container check:
 
 ```bash
-docker compose run --rm bash
+./scripts/dev.sh doctor
+```
+
+Open a shell and inspect only the devices:
+
+```bash
+./scripts/dev.sh bash
 
 # Inside the container:
-ls -l /dev/ttyUSB*
-# crw-rw---- 1 root dialout 188, 0 ... /dev/ttyUSB0
-# crw-rw---- 1 root dialout 188, 1 ... /dev/ttyUSB1
-
+ls -l /dev/esp-client /dev/esp-server /dev/ttyUSB* 2>/dev/null
 lsusb
-# Bus 001 Device 005: ID 1a86:7523 QinHeng Electronics CH340 serial converter
-# ...
-
-# Confirm the in-container user is in dialout:
 id
-# uid=1000(dev) gid=1000(dev) groups=1000(dev),20(dialout)
 ```
 
-If `/dev/ttyUSB*` are missing, the host likely does not have permission or the
-devices are not enumerated yet:
+If `/dev/ttyUSB*` are missing, check the physical connection first. If they are
+visible but not accessible, run the one-time host setup and start a new login
+session:
 
 ```bash
-# On the host:
-ls -l /dev/ttyUSB*              # check device presence
-sudo usermod -aG dialout $USER  # add your user to dialout (one-time)
-# then log out / log in
+sudo ./scripts/setup-host.sh
 ```
 
-### Tailing serial output (one-shot, 10s)
+### Tailing serial output
 
-Capture the boot log without leaving the container:
+Capture a boot log without leaving the container:
 
 ```bash
-docker compose run --rm bash -c '
-  python3 -c "
-import serial, time
-ser = serial.Serial(\"/dev/ttyUSB0\", 74880, timeout=1)
-ser.dtr = False; ser.rts = True; time.sleep(0.1); ser.rts = False; time.sleep(2)
-buf = b\"\"; deadline = time.time() + 10
-while time.time() < deadline:
-    data = ser.read(4096)
-    if data: buf += data
-    elif len(buf) > 0: break
-ser.close(); print(buf.decode(\"utf-8\", errors=\"replace\"))
-"
-'
+DURATION=10 BAUD=74880 ./scripts/dev.sh ./scripts/monitor.sh client
 ```
 
-For the server, replace `/dev/ttyUSB0` with `/dev/ttyUSB1`.
+For the server, replace `client` with `server`.
 
 ### Continuous log tail (interactive)
 
-For long-running debug sessions, keep the port open and follow output:
-
 ```bash
-docker compose run --rm bash
-
-# Inside the container:
-stty -F /dev/ttyUSB0 74880 raw -echo
-cat /dev/ttyUSB0
-# press RST on the board to see fresh boot logs
-# Ctrl-C to exit
+./scripts/dev.sh ./scripts/monitor.sh client
 ```
+
+Press Ctrl+C to stop. To capture fresh boot output, press RST on the board.
 
 ### Flashing a board
 
-Flash commands work the same as on the host — just run them from inside the container:
+The project flash wrappers are the preferred path. Flashing is performed only
+when the user explicitly requests it:
 
 ```bash
-docker compose run --rm bash
-
-# Inside the container:
-cd /workspace/apps/client
-idf.py -p /dev/ttyUSB0 flash
-
-cd /workspace/apps/server
-idf.py -p /dev/ttyUSB1 flash
+./scripts/dev.sh ./scripts/flash.sh client
+./scripts/dev.sh ./scripts/flash.sh server
 ```
 
 ### Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `Could not open /dev/ttyUSB0` | Device busy or not present | Unplug/replug the USB cable; check `lsusb` on the host |
-| `Permission denied` on `/dev/ttyUSB*` | User not in `dialout` | `sudo usermod -aG dialout $USER` on the host, then re-login |
+| `Could not open /dev/ttyUSB*` | Device busy or not present | Unplug/replug the USB cable; check `lsusb` and `./scripts/doctor.sh` |
+| `Permission denied` on `/dev/ttyUSB*` | Missing serial-group membership or udev rule | `sudo ./scripts/setup-host.sh`, then re-login/reboot and replug the board |
 | `esptool: failed to connect` | Wrong port or board not in flash mode | Hold `FLASH` button on Wemos D1 Mini during reset, or check wiring |
-| Container cannot see `/dev/ttyUSB*` | Device path differs (e.g. `/dev/ttyACM0`) | Edit `compose.yml` `devices:` list and `device_cgroup_rules` (use `c 166:* rmw` for ACM) |
+| Container cannot see the adapter | Unsupported/ignored USB-UART chip | Add its `vendor:product` ID to `ESP_SERIAL_IDS` in `.env.local` and rerun `./scripts/hardware.sh` |
 | Garbled serial output | Wrong baud rate | Wemos D1 Mini bootloader prints at **74880 baud**, runtime at **115200** |
 
 ## Self-Test
 
 On startup, both applications log a self-test summary.
 This is the primary way to verify that everything works:
-
-**Client:**
-```
-=== SELF-TEST ===
-  NVS: OK
-  I2C: init OK (SDA=GPIO4 SCL=GPIO5)
-  Display: initialized
-  ENS160: detected
-  AHT21: detected
-  SPIFFS: OK (total=... used=...)
-  Storage: 125 records saved
-  Client ID: living_room
-  Heap at init: 64 KB
-=== END SELF-TEST ===
-```
 
 **Server:**
 ```
@@ -337,11 +332,30 @@ This is the primary way to verify that everything works:
   HTTP: OK
   SNTP: synced
   STA: connected
-  STA config: YourNetwork
+  Primary SSID: YourNetwork
+  Active SSID: YourNetwork
+  UDP discovery: port 5000
   Time source: NTP
-  Timezone: WET0WEST,M3.5.0/1,M10.5.0/2
   IP: 192.168.1.100
   Heap: 102 KB free
+=== END SELF-TEST ===
+```
+
+**Client:**
+```
+=== SELF-TEST ===
+  NVS: OK
+  I2C: init OK (SDA=GPIO4 SCL=GPIO5)
+  Display: OK
+  ENS160: detected
+  AHT21: detected
+  SPIFFS: OK (total=... used=...)
+  Storage: 125 records saved
+  Client ID: living_room
+  Primary SSID: MyHomeWiFi
+  Time source: server
+  Basic mode: false
+  Heap at init: 64 KB
 === END SELF-TEST ===
 ```
 
@@ -353,33 +367,45 @@ Use the IP directly: `http://192.168.1.100/`
 | Method | URI | Description |
 |---|---|---|
 | GET | `/` | Web dashboard (embedded HTML) |
-| GET | `/api/health` | Server status, uptime, free heap |
+| GET | `/api/health` | Server status, uptime, free heap, clients online |
 | GET | `/api/clients` | List all registered clients |
 | GET | `/api/client?id=<id>` | Client details + last 24 records |
-| POST | `/api/upload?id=<id>` | Upload sensor data JSON. Response includes `timestamp`, `sync_interval`, `name`, `timezone` |
-| GET | `/api/data?id=<id>&offset=&limit=` | Query stored records |
+| DELETE | `/api/client?id=<id>` | Remove a client (registry + stored data) |
+| POST | `/api/upload?id=<id>` | Upload sensor data JSON. Response includes `timestamp`, `sync_interval`, `name`, `timezone`, `basic_mode`, `client_id` |
+| GET | `/api/data?id=<id>&offset=&limit=&since=` | Query stored records |
+| GET | `/api/data/aggregated?id=<id>&since=&bucket=` | Time-bucketed aggregated series |
+| GET | `/api/export/csv?id=<id>&since=` | Download client data as CSV |
+| GET | `/api/storage` | SPIFFS total / used / free bytes |
+| GET | `/api/time` | Current server timestamp |
 | GET | `/api/sync-interval` | Get current sync interval (seconds) |
 | POST | `/api/sync-interval?value=<sec>` | Set sync interval (seconds) |
 | GET | `/api/timezone` | Get current POSIX timezone string |
 | POST | `/api/timezone?value=<tz>` | Set POSIX timezone string |
 | GET | `/api/client/name?id=<id>&name=<name>` | Rename a client |
+| POST | `/api/client/id?id=<id>&new_id=<id>` | Change a client ID (old data is migrated, client re-provisions) |
+| GET | `/api/client/basic-mode?id=<id>` | Get client basic mode flag |
+| POST | `/api/client/basic-mode?id=<id>&value=<0\|1>` | Toggle basic mode (temperature/humidity only, no ENS160) |
 
 ### Upload JSON Format
 
 ```json
 {
+  "id": "living_room",
+  "name": "Living Room",
   "readings": [
     {"ts": 1700000000, "up": 1234, "t": 25.5, "h": 55, "c": 400, "v": 100, "a": 1}
   ]
 }
 ```
 
+`c`/`v`/`a` (eCO₂ / TVOC / AQI) are omitted when ENS160 is disabled or the client runs in basic mode. The server also accepts a bare readings array and long field aliases (`temp`, `hum`, `eco2`, `tvoc`, `aqi`).
+
 ### Data Storage Format (SPIFFS)
 
 Each client's data is stored in `/spiffs/<client_id>.dat` as a binary ring buffer:
 
-- **Header** (36 bytes): magic, version, client_id, max_records, write_idx, count
-- **Records** (14 bytes each): timestamp, temp*100, hum*100, eco2, tvoc, aqi
+- **Header** (49 bytes): magic, version, client_id, max_records, write_idx, count
+- **Records** (14 bytes each): timestamp, temp*100, hum*100, eco2, tvoc, aqi, pad
 
 ## Configuration Details
 
@@ -390,9 +416,11 @@ Used in `POST /api/upload?id=<client_id>` and as the data filename on the server
 
 ### Server STA Mode
 
-The server connects to your home WiFi (router) to host the HTTP API.
-Credentials are set via `menuconfig` (Server Configuration → SERVER_STA_SSID/PASS,
-SERVER_BACKUP_SSID/PASS) or stored in NVS (`wifi:sta_ssid`, `wifi:sta_pass`).
+The server connects to your home WiFi (router) to host the HTTP API — there is no access point mode.
+Credentials are read from `wifi.env`, set via `menuconfig` (Server Configuration → SERVER_STA_SSID/PASS,
+SERVER_BACKUP_SSID/PASS), or stored in NVS (`wifi:sta_ssid`, `wifi:sta_pass`, `wifi:sta_ssid2`,
+`wifi:sta_pass2`). With two networks configured, the WiFi manager scans both and keeps the one with
+the strongest RSSI.
 
 **Retry behavior:**
 - On network not found → retry every 60 sec
@@ -480,7 +508,7 @@ To disable ENS160 at compile time:
 |---|---|
 | `components/display/` | C wrapper for SSD1306 OLED driver (128×32, I2C) |
 | `components/sensors/` | ENS160 (eCO₂, TVOC, AQI) + AHT21 (T, RH) I2C drivers |
-| `components/fonts/` | Bitmap font library (GLCD 5x7, Terminus, Roboto, Bitocra) |
+| `components/fonts/` | Bitmap font library (GLCD 5×7 compiled by default; Compact 6×8 available behind `FONTS_COMPACT_6X8`) |
 | `components/wifi/` | WiFi manager for STA-only with retry logic |
 
 ## Data Flow
@@ -523,22 +551,41 @@ Each upload response includes the current `timestamp`, `sync_interval`, `name`, 
 
 ```
 ├── cmake/                    # CMake helpers
-│   └── wifi_config.cmake     # Loads wifi.env at build time
+│   ├── wifi_config.cmake     # Loads wifi.env at build time
+│   └── generate_partitions.py # Auto-sized partition table generator
 ├── components/               # Shared IDF-style components
 │   ├── display/              # SSD1306 OLED driver + C wrapper
 │   ├── sensors/              # ENS160 + AHT21 I2C drivers
 │   ├── fonts/                # Bitmap font library
-│   └── wifi/                 # WiFi manager (STA-only with retry logic)
+│   └── wifi/                 # WiFi manager (STA/STA-dual, retry logic)
 ├── apps/
 │   ├── server/               # Server firmware (16MB flash)
-│   │   └── main/             # main.c, data_store.c, client_registry.c, http_server.c
+│   │   └── main/             # main.c, data_store.c, client_registry.c, http_server.c, web_ui.h
 │   └── client/               # Client firmware (4MB flash)
-│       ├── main/             # main.c, data_storage.c, wifi_sync.c, button.c
-│       └── partitions_client.csv
+│       └── main/             # main.c, data_storage.c, wifi_sync.c, button.c
+│   (partitions_<app>.csv are generated at build time)
+├── schema/                   # KiCad PCB project (sensor shield) + production outputs
+├── scripts/
+│   ├── build.sh              # Two-pass ESP8266 build wrapper
+│   ├── chip-info.sh          # ESP8266 chip and flash identification
+│   ├── dev.sh                # Build and start the rootless Podman environment
+│   ├── doctor.sh             # Host environment checks
+│   ├── doctor-container.sh   # Container environment checks
+│   ├── flash.sh              # Flash wrapper
+│   ├── hardware.sh           # Generate the connected USB-device override
+│   ├── lib.sh                # Shared script configuration
+│   ├── monitor.sh            # Client/server UART monitor
+│   ├── README.md             # Script execution contexts and options
+│   ├── setup-host.sh         # Persistent udev/group setup
+│   └── update-tools.sh       # Dockerfile version-pin updater
+├── rules/                    # OpenCode language and workflow instructions
+├── .opencode/agents/         # Project-local OpenCode agents
+├── compose.yml               # Rootless Podman services
+├── docker-entrypoint.sh      # ESP8266 environment initialization
+├── Dockerfile                # ESP8266 RTOS SDK and OpenCode image
 ├── wifi.env                  # WiFi credentials (gitignored)
 ├── README.md
-├── AGENTS.md
-└── TODO.md
+└── AGENTS.md
 ```
 
 ## License
