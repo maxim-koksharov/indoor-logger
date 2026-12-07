@@ -218,8 +218,10 @@ The script runs a container as root and updates:
 
 - the Ubuntu packages with `apt-get upgrade`;
 - the Python packages of the SDK virtual environment, the pinned versions of
-  `pip`, `setuptools` and `wheel` are restored afterwards, because the SDK
-  v3.4 tools still need `pkg_resources`;
+  `pip`, `setuptools`, `wheel` and `click` are restored afterwards, because the
+  SDK v3.4 tools still need `pkg_resources` and `click.MultiCommand`; the update
+  fails when `pkg_resources` cannot be imported afterwards, so a broken
+  environment is never saved as an image;
 - the ESP8266 RTOS SDK checkout with `git pull --ff-only`;
 - the OpenCode binary with `opencode upgrade --method curl`.
 
@@ -257,6 +259,11 @@ these `ARG` lines in `Dockerfile`:
 
 The Xtensa toolchain remains pinned to the version supported by ESP8266 RTOS SDK
 v3.4; the script verifies its archive availability.
+
+After the rebuild the script reports the versions inside the image. The
+ESP8266 RTOS SDK is reported as its Git commit and the ESP-IDF version from
+`components/esp8266/include/esp_idf_version.h`: the `idf.py` of the SDK v3.4
+has no `--version` option, unlike ESP-IDF v4.x.
 
 ## Container scripts
 

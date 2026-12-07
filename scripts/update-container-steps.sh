@@ -118,6 +118,7 @@ if [ "${SKIP_PIP}" = 0 ]; then
     PIP_VERSION="$(dockerfile_arg PIP_VERSION)"
     SETUPTOOLS_VERSION="$(dockerfile_arg SETUPTOOLS_VERSION)"
     WHEEL_VERSION="$(dockerfile_arg WHEEL_VERSION)"
+    CLICK_VERSION="$(dockerfile_arg CLICK_VERSION)"
 
     if [ -n "${PIP_VERSION}" ]; then
         "${VENV_BIN}/pip" install --no-cache-dir --upgrade "pip==${PIP_VERSION}" || true
@@ -129,14 +130,29 @@ if [ "${SKIP_PIP}" = 0 ]; then
     fi
 
     # The SDK v3.4 tools still use pkg_resources, so setuptools must stay below
-    # the version that removed it.
+    # the version that removed it. setuptools 82.0.0 and newer ship no
+    # pkg_resources at all, which breaks every idf.py call.
     if [ -n "${SETUPTOOLS_VERSION}" ]; then
         "${VENV_BIN}/pip" install --no-cache-dir --upgrade "setuptools==${SETUPTOOLS_VERSION}" ||
             warn "restoring setuptools ${SETUPTOOLS_VERSION} failed"
     fi
 
+    # click 9.0.0 removes click.MultiCommand, the base class of the SDK idf.py.
+    if [ -n "${CLICK_VERSION}" ]; then
+        "${VENV_BIN}/pip" install --no-cache-dir --upgrade "click==${CLICK_VERSION}" ||
+            warn "restoring click ${CLICK_VERSION} failed"
+    fi
+
     if [ -n "${WHEEL_VERSION}" ]; then
         "${VENV_BIN}/pip" install --no-cache-dir --upgrade "wheel==${WHEEL_VERSION}" || true
+    fi
+
+    # The requirements upgrade pulls a setuptools that no longer ships
+    # pkg_resources before the pin is restored. A broken environment must not
+    # be saved as an image, so report it as a hard failure.
+    if ! "${VENV_BIN}/python" -c "import pkg_resources" >/dev/null 2>&1; then
+        warn "pkg_resources is missing after the update, the SDK tools would not work"
+        exit 1
     fi
 else
     info "Skipping the Python packages"

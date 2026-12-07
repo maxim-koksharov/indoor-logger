@@ -33,17 +33,26 @@ ARG ESP_SDK_REF=release/v3.4
 ARG ESP_SDK_COMMIT=57350732cb9f4db41d29352a614c21d58e357f3d
 ARG ESP_TOOLCHAIN_URL=https://dl.espressif.com/dl/xtensa-lx106-elf-gcc8_4_0-esp-2020r3-linux-amd64.tar.gz
 ARG ESP_TOOLCHAIN_SHA256=0a1804b5e2231c6db8b72af6bc2a0f9a5b6994cfba29956d412651109f13fe7e
-ARG OPENCODE_VERSION=2.4.3
-ARG OPENCODE_SHA256=1bf509e8055b00693bf14d1623fd74712a7c6c107565e2acf38044944e7535d7
+ARG OPENCODE_VERSION=2.4.4
+ARG OPENCODE_SHA256=c70a43cb2fbbf9724aaba2c7fa47124f5af434f382083fab01508e08ed51c93c
 
 # Python packages of the SDK virtual environment.
 #
 # setuptools is pinned below the version that removed pkg_resources, which is
-# still used by the ESP8266 SDK v3.4 tools.
+# still used by the ESP8266 SDK v3.4 tools. setuptools 82.0.0 and newer no
+# longer ship pkg_resources at all, so check_python_dependencies.py fails
+# there and idf.py stops working.
+#
+# click is pinned below 9.0.0, which removes click.MultiCommand. The idf.py of
+# the ESP8266 SDK v3.4 is built on MultiCommand, so a newer click breaks it.
 ARG PIP_VERSION=24.3.1
 ARG SETUPTOOLS_VERSION=80.9.0
 ARG WHEEL_VERSION=0.45.1
+ARG CLICK_VERSION=8.1.8
 
+# pkg_resources of setuptools 80.x prints a deprecation notice on every import,
+# so every idf.py call would repeat it. The import still works, the notice is
+# only noise.
 ENV HOME=/home/${HOST_USER} \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
@@ -51,6 +60,7 @@ ENV HOME=/home/${HOST_USER} \
     IDF_PATH=/opt/esp8266/ESP8266_RTOS_SDK \
     ESP8266_SDK_PATH=/opt/esp8266/ESP8266_RTOS_SDK \
     ESP8266_TOOLCHAIN=/opt/esp8266/xtensa-lx106-elf \
+    PYTHONWARNINGS="ignore:pkg_resources is deprecated" \
     PATH=/opt/esp8266/xtensa-lx106-elf/bin:/opt/esp8266/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # ---------------------------------------------------------------------------
@@ -158,16 +168,24 @@ RUN set -eux; \
 # Python environment for the SDK and esptool.
 #
 # setuptools is pinned below the version that removed pkg_resources, which is
-# still used by the ESP8266 SDK v3.4 tools.
+# still used by the ESP8266 SDK v3.4 tools. click is pinned below 9.0.0,
+# which removes click.MultiCommand, the base class of the SDK idf.py.
+# The pins are applied again after requirements.txt, so a resolver that
+# ignores them cannot silently upgrade either package.
 # ---------------------------------------------------------------------------
 RUN set -eux; \
     python3 -m venv /opt/esp8266/venv; \
     /opt/esp8266/venv/bin/pip install --no-cache-dir --upgrade \
         "pip==${PIP_VERSION}" \
         "setuptools==${SETUPTOOLS_VERSION}" \
-        "wheel==${WHEEL_VERSION}"; \
+        "wheel==${WHEEL_VERSION}" \
+        "click==${CLICK_VERSION}"; \
     /opt/esp8266/venv/bin/pip install --no-cache-dir \
-        -r /opt/esp8266/ESP8266_RTOS_SDK/requirements.txt
+        -r /opt/esp8266/ESP8266_RTOS_SDK/requirements.txt; \
+    /opt/esp8266/venv/bin/pip install --no-cache-dir --upgrade \
+        "setuptools==${SETUPTOOLS_VERSION}" \
+        "click==${CLICK_VERSION}"; \
+    /opt/esp8266/venv/bin/python -c "import pkg_resources"
 
 # ---------------------------------------------------------------------------
 # OpenCode.

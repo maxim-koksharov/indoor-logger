@@ -400,6 +400,32 @@ httpd_resp_set_type(req, "text/plain");
 httpd_resp_send(req, "error message", 13);
 ```
 
+### `idf.py` of the ESP8266 SDK v3.4 has no `--version`
+
+The `idf.py` of the ESP8266 RTOS SDK v3.4 is a fork of the ESP-IDF v3.4 one.
+The `--version` option was added in ESP-IDF v4.x, so `idf.py --version` prints
+the usage and exits with code 2. Read the version from the Git checkout and
+`components/esp8266/include/esp_idf_version.h` instead:
+```bash
+git -C "${IDF_PATH}" rev-parse --short HEAD
+grep '^#define ESP_IDF_VERSION_' "${IDF_PATH}/components/esp8266/include/esp_idf_version.h"
+```
+
+### Python packages of the SDK v3.4 virtual environment
+
+The SDK v3.4 tools are old and two Python packages must stay pinned:
+
+- `setuptools` below 82: newer releases no longer ship `pkg_resources`, which
+  `tools/check_python_dependencies.py` imports on every `idf.py` call. Without
+  it `idf.py` stops working completely. The pins live in the `Dockerfile`
+  (`SETUPTOOLS_VERSION`) and are restored by `scripts/update-container-steps.sh`.
+- `click` below 9: Click 9.0 removes `click.MultiCommand`, the base class of
+  the SDK `idf.py`. The pin is `CLICK_VERSION` in the `Dockerfile`.
+
+`Dockerfile` also sets `PYTHONWARNINGS` to silence the `pkg_resources`
+deprecation notice of setuptools 80.x, which would otherwise repeat on every
+`idf.py` call.
+
 ### WiFi retry behavior (STA mode)
 
 The `wifi_manager` implements automatic reconnection with different delays based on disconnect reason:

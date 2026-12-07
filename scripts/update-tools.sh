@@ -177,12 +177,19 @@ info "Rebuilding ${IMAGE_NAME}"
 compose build builder
 
 info "Versions in the rebuilt image:"
+# idf.py of the ESP8266 RTOS SDK v3.4 has no --version option, so the SDK
+# version is read from the Git checkout and the ESP-IDF version header. Every
+# probe is guarded: one broken tool must not abort the report.
 compose run --rm dev bash -c '
-    set -e
-    xtensa-lx106-elf-gcc --version | head -n 1
-    idf.py --version
-    opencode --version
-    git -C "${IDF_PATH}" rev-parse --short HEAD
+    set -u
+    sdk="${IDF_PATH}"
+    idf_version="$(awk "/^#define ESP_IDF_VERSION_(MAJOR|MINOR|PATCH)/ {printf \"%s%s\", sep, \$3; sep=\".\"}" \
+        "${sdk}/components/esp8266/include/esp_idf_version.h" 2>/dev/null || true)"
+    printf "ESP8266 RTOS SDK : %s (ESP-IDF %s)\n" \
+        "$(git -C "${sdk}" rev-parse --short HEAD 2>/dev/null || echo unknown)" \
+        "${idf_version:-unknown}"
+    xtensa-lx106-elf-gcc --version 2>/dev/null | head -n 1 || true
+    opencode --version 2>/dev/null | head -n 1 || true
 '
 
 info "Done"
