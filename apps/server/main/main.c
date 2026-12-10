@@ -361,7 +361,17 @@ void app_main(void) {
             ESP_LOGI(TAG, "STA credentials found, will try connecting to: %s", sta_ssid);
         }
         ESP_ERROR_CHECK(wifi_manager_init_sta_dual(sta_ssid, sta_pass, sta_ssid2, sta_pass2));
-        
+
+        /* The server is mains-powered. Modem sleep can drop broadcast and
+         * multicast frames between DTIM beacons, which breaks UDP discovery
+         * for clients that announce themselves via broadcast. */
+        esp_err_t ps_ret = esp_wifi_set_ps(WIFI_PS_NONE);
+        if (ps_ret == ESP_OK) {
+            ESP_LOGI(TAG, "WiFi power save disabled for UDP discovery");
+        } else {
+            ESP_LOGW(TAG, "Failed to disable WiFi power save: %d", ps_ret);
+        }
+
         char ip_str[16] = {0};
         int retry = 0;
         while (!wifi_manager_is_connected() && retry < 30) {

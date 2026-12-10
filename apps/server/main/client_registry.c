@@ -227,7 +227,7 @@ int client_registry_save(void) {
         return -1;
     }
 
-    err = nvs_set_i32(handle, "id_mapping_count", id_mapping_count);
+    err = nvs_set_i32(handle, "id_map_count", id_mapping_count);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to save id_mapping_count: %s", esp_err_to_name(err));
         nvs_close(handle);
@@ -290,7 +290,7 @@ int client_registry_load(void) {
         id_mapping_count = 0;
     } else {
         int32_t mc = 0;
-        if (nvs_get_i32(handle, "id_mapping_count", &mc) == ESP_OK &&
+        if (nvs_get_i32(handle, "id_map_count", &mc) == ESP_OK &&
             mc > 0 && mc <= CLIENT_REGISTRY_MAX_CLIENTS) {
             id_mapping_count = mc;
         } else {
